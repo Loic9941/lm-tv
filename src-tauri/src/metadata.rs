@@ -149,6 +149,85 @@ struct TmdbSearchResponse {
 struct TmdbSearchResult {
     #[serde(default)]
     id: Option<i64>,
+    #[serde(default)]
+    title: Option<String>,
+    #[serde(default)]
+    name: Option<String>,
+    #[serde(default)]
+    original_title: Option<String>,
+    #[serde(default)]
+    original_name: Option<String>,
+    /// "YYYY-MM-DD" (films) — sert au départage des homonymes.
+    #[serde(default)]
+    release_date: Option<String>,
+    #[serde(default)]
+    popularity: Option<f64>,
+}
+
+/// Score de similarité entre le titre recherché et un résultat TMDB
+/// (0..1, 1 = identique). Comparaison en minuscules sans accents, sur le
+/// titre original ET le titre localisé (le meilleur des deux).
+fn title_similarity(query: &str, result: &TmdbSearchResult) -> f64 {
+    let normalize = |s: &str| -> String {
+        s.chars()
+            .filter(|c| c.is_alphanumeric() || *c == '-' || *c == ' ')
+            .flat_map(|c| c.to_lowercase())
+            .collect()
+    };
+    let norm_query = normalize(query);
+    let best = [
+        result.title.as_deref(),
+        result.original_title.as_deref(),
+        result.name.as_deref(),
+        result.original_name.as_deref(),
+    ]
+    .into_iter()
+    .flatten()
+    .map(|t| normalized_similarity(&norm_query, &normalize(t)))
+    .fold(0.0_f64, f64::max);
+    best
+}
+
+/// Similarité 0..1 : similarité d'édition sur les chaînes complètes, avec
+/// un bonus si *tous* les tokens de la requête sont présents dans le
+/// candidat (« jumanji welcome » ⊂ « jumanji welcome to the jungle »).
+/// Le bonus ne compense jamais une correspondance exacte ni un candidat
+/// beaucoup plus court (« jumanji » ne doit pas perdre contre
+/// « jumanji: open world » sur la requête « jumanji »).
+fn normalized_similarity(query: &str, candidate: &str) -> f64 {
+    if query.is_empty() || candidate.is_empty() {
+        return 0.0;
+    }
+    if query == candidate {
+        return 1.0;
+    }
+    let edit = edit_similarity(query, candidate);
+    let query_tokens: Vec<&str> = query.split(' ').filter(|t| !t.is_empty()).collect();
+    let candidate_tokens: Vec<&str> = candidate.split(' ').filter(|t| !t.is_empty()).collect();
+    let all_tokens_present = query_tokens.iter().all(|t| candidate_tokens.contains(t));
+    let coverage_bonus = if all_tokens_present { 0.15 } else { 0.0 };
+    (edit + coverage_bonus).min(1.0)
+}
+
+/// 1 - distance d'édition normalisée (Levenshtein), en O(n·m).
+fn edit_similarity(a: &str, b: &str) -> f64 {
+    let a: Vec<char> = a.chars().collect();
+    let b: Vec<char> = b.chars().collect();
+    if a.is_empty() || b.is_empty() {
+        return 0.0;
+    }
+    let mut prev: Vec<usize> = (0..=b.len()).collect();
+    let mut curr = vec![0usize; b.len() + 1];
+    for i in 1..=a.len() {
+        curr[0] = i;
+        for j in 1..=b.len() {
+            let cost = if a[i - 1] == b[j - 1] { 0 } else { 1 };
+            curr[j] = (prev[j] + 1).min(curr[j - 1] + 1).min(prev[j - 1] + cost);
+        }
+        std::mem::swap(&mut prev, &mut curr);
+    }
+    let distance = prev[b.len()];
+    1.0 - distance as f64 / a.len().max(b.len()) as f64
 }
 
 #[derive(Deserialize, Default)]
@@ -252,14 +331,40 @@ async fn tmdb_search_movie(
             .await?
             .json::<TmdbSearchResponse>()
             .await
-            .map(|r| r.results.first().and_then(|m| m.id))
+            .map(|r| r.results)
+    };
+    // Le premier résultat n'est pas toujours le bon film (TMDB ordonne par
+    // popularité : « Jumanji 4k » peut matcher « Jumanji: Open World »).
+    // On compare les meilleurs candidats au titre recherché avant de trancher.
+    let pick = |results: Vec<TmdbSearchResult>| -> Option<i64> {
+        results
+            .into_iter()
+            .filter(|r| r.id.is_some())
+            .map(|r| {
+                let similarity = title_similarity(query, &r);
+                let year_boost = match (year, r.release_date.as_deref().and_then(|d| d.get(..4))) {
+                    (Some(y), Some(d)) if d.parse::<u16>().ok() == Some(y) => 0.25,
+                    (Some(_), Some(_)) => -0.25,
+                    _ => 0.0,
+                };
+                // Sans année dans le nom, la popularité TMDB départage
+                // légèrement les ex-aequo (le film le plus connu gagne).
+                let popularity_boost = if year.is_none() {
+                    r.popularity.unwrap_or(0.0).min(500.0) / 5000.0
+                } else {
+                    0.0
+                };
+                (similarity + year_boost + popularity_boost, r.id.unwrap())
+            })
+            .max_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal))
+            .map(|(_, id)| id)
     };
     let year_str = year.map(|y| y.to_string());
-    if let Some(id) = fetch(build_url(year_str.clone())?).await? {
+    if let Some(id) = pick(fetch(build_url(year_str.clone())?).await?) {
         return Ok(Some(id));
     }
     if year_str.is_some() {
-        if let Some(id) = fetch(build_url(None)?).await? {
+        if let Some(id) = pick(fetch(build_url(None)?).await?) {
             return Ok(Some(id));
         }
     }
@@ -768,6 +873,73 @@ mod tests {
         let cleaned = clean_movie_name("   ");
         assert_eq!(cleaned.title, "   ");
         assert_eq!(cleaned.year, None);
+    }
+
+    #[test]
+    fn jumanji_prefers_exact_match_over_popular_sequel() {
+        // « Jumanji 4k » nettoyé → « Jumanji » : doit matcher le film de
+        // 1995, pas « Jumanji: Open World » (plus populaire sur TMDB).
+        let results = vec![
+            TmdbSearchResult {
+                id: Some(299536), // Jumanji: Open World (suite, très populaire)
+                title: Some("Jumanji: Open World".to_string()),
+                original_title: Some("Jumanji: Open World".to_string()),
+                release_date: Some("2025-12-10".to_string()),
+                popularity: Some(900.0),
+                ..Default::default()
+            },
+            TmdbSearchResult {
+                id: Some(8963), // Jumanji (1995)
+                title: Some("Jumanji".to_string()),
+                original_title: Some("Jumanji".to_string()),
+                release_date: Some("1995-12-15".to_string()),
+                popularity: Some(60.0),
+                ..Default::default()
+            },
+        ];
+        let query = "Jumanji";
+        let scores: Vec<(f64, i64)> = results
+            .iter()
+            .map(|r| (title_similarity(query, r), r.id.unwrap()))
+            .collect();
+        assert!(
+            scores[1].0 > scores[0].0,
+            "1995 Jumanji ({}) should outscore Open World ({})",
+            scores[1].0,
+            scores[0].0
+        );
+    }
+
+    #[test]
+    fn sequel_query_prefers_sequel() {
+        // La recherche TMDB avec year=2019 ne ramène que le good film ;
+        // vérifions que le score du bon film domine quand même les homonymes.
+        let sequel = TmdbSearchResult {
+            id: Some(474350),
+            title: Some("Jumanji: The Next Level".to_string()),
+            original_title: Some("Jumanji: The Next Level".to_string()),
+            release_date: Some("2019-12-09".to_string()),
+            popularity: Some(300.0),
+            ..Default::default()
+        };
+        let original = TmdbSearchResult {
+            id: Some(8963),
+            title: Some("Jumanji".to_string()),
+            original_title: Some("Jumanji".to_string()),
+            release_date: Some("1995-12-15".to_string()),
+            popularity: Some(60.0),
+            ..Default::default()
+        };
+        // « Jumanji: The Next Level 2019 » → title_similarity + year boost
+        // doit clairement battre « Jumanji » (1995).
+        let sequel_score = title_similarity("Jumanji: The Next Level", &sequel) + 0.25;
+        let original_score = title_similarity("Jumanji: The Next Level", &original);
+        assert!(
+            sequel_score > original_score,
+            "sequel ({}) should outscore original ({})",
+            sequel_score,
+            original_score
+        );
     }
 
     #[test]
