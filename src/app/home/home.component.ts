@@ -99,6 +99,8 @@ export class HomeComponent implements AfterViewInit, OnDestroy {
   loading = false;
   nodeStack: Stack = new Stack();
   showScrollTop = false;
+  // Fond opaque de la topbar sticky dès que le contenu passe dessous (phase 3)
+  scrolled = false;
 
   scrollToTop() {
     window.scrollTo({ top: 0, behavior: "smooth" });
@@ -289,6 +291,7 @@ export class HomeComponent implements AfterViewInit, OnDestroy {
     const scrollPosition =
       window.pageYOffset || document.documentElement.scrollTop || document.body.scrollTop || 0;
     this.showScrollTop = scrollPosition > 300;
+    this.scrolled = scrollPosition > 16;
   }
 
   async checkScrollEnd() {

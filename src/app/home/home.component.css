@@ -1,87 +1,238 @@
-.settings {
-  position: absolute;
-  top: 2%;
-  right: 2%;
-  height: 2.5rem;
-  width: 2.5rem;
+/* ==========================================================================
+   Topbar sticky type Netflix (redesign phase 3)
+   ========================================================================== */
+
+.topbar {
+  position: sticky;
+  top: 0;
+  z-index: 100;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.25rem 1.25rem;
+  min-height: 64px;
+  padding: 0.4rem 3.5%;
+  background-color: transparent;
+  transition: background-color 0.3s ease, box-shadow 0.3s ease;
+}
+
+/* Fond opaque + ombre légère dès que le contenu passe dessous
+   (classe .scrolled posée par scroll() -> checkScrollTop()) */
+.topbar.scrolled {
+  background-color: var(--bg);
+  box-shadow: 0 2px 16px rgba(0, 0, 0, 0.55);
+}
+
+.brand {
+  font-family: var(--font-display);
+  font-weight: 800;
+  font-size: 1.4rem;
+  color: var(--accent);
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+}
+
+/* Onglets de vue : liens textuels, soulignement 2px accent si actif */
+.view-tabs {
+  display: flex;
+  align-items: center;
+}
+
+.view-tab {
+  appearance: none;
+  background: none;
+  border: none;
+  border-bottom: 2px solid transparent;
+  border-radius: 2px;
+  padding: 0.4rem 0.1rem;
+  margin: 0 0.75rem;
+  font-family: var(--font-body);
+  font-size: 0.95rem;
+  font-weight: 600;
+  color: var(--text-muted);
+  white-space: nowrap;
   cursor: pointer;
-  transition: transform 0.3s ease;
+  transition: color 0.2s ease, border-color 0.2s ease;
+}
+
+.view-tab:hover {
+  color: var(--text);
+}
+
+.view-tab.active {
+  color: var(--text);
+  border-bottom-color: var(--accent);
+}
+
+/* Anneau de focus toujours visible (navigation clavier / télécommande),
+   en box-shadow pour ne pas être neutralisé par Bootstrap */
+.view-tab:focus {
+  box-shadow: 0 0 0 2px var(--focus-ring);
+}
+
+/* Actions à droite : recherche extensible + icônes ghost */
+.topbar-actions {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 0.8rem;
+}
+
+/* Recherche : pill sombre étroite (icône loupe en background) qui s'étend
+   au focus ou quand le contenu est non vide (:placeholder-shown).
+   Jamais de display:none : le focus programme (Ctrl+F / focusSearch())
+   doit continuer à fonctionner. */
+#search {
+  width: 40px;
+  height: 36px;
+  flex-shrink: 0;
+  border: none;
+  border-radius: var(--radius-pill);
+  background-color: var(--surface);
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23b3b3b3' stroke-width='2' stroke-linecap='round'%3E%3Ccircle cx='11' cy='11' r='7'/%3E%3Cline x1='21' y1='21' x2='16.65' y2='16.65'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: center;
+  background-size: 17px;
+  padding: 0;
+  color: var(--text);
+  font-family: var(--font-body);
+  font-size: 0.9rem;
+  transition: width 0.3s ease, padding 0.3s ease, background-color 0.2s ease;
+}
+
+#search:focus,
+#search:not(:placeholder-shown) {
+  width: 260px;
+  padding: 0 12px 0 36px;
+  background-position: 10px center;
+}
+
+#search:focus {
+  background-color: #2f2f2f;
+}
+
+/* Icônes ghost de la topbar (keywords, reload, bulk, settings) */
+.topbar-icon {
+  height: 1.6rem;
+  width: 1.6rem;
+  flex-shrink: 0;
+  cursor: pointer;
+  fill: var(--text-muted);
+  transition: fill 0.2s ease, transform 0.3s ease;
+}
+
+.topbar-icon:hover {
+  fill: var(--text);
+}
+
+.keyword-search-icon:hover {
+  transform: scale(1.1);
+}
+
+.reload-icon:hover {
+  transform: rotate(360deg) scale(1.1);
+}
+
+.bulk-action-icon:hover {
+  transform: scale(1.1);
+}
+
+.bulk-action-icon.disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+  pointer-events: none;
 }
 
 .settings:hover {
-  transform: scale(125%) rotate(360deg);
+  transform: scale(1.25) rotate(360deg);
 }
 
-.reserve-settings-space {
-  margin-top: 2rem;
+/* ==========================================================================
+   Chips filtres (remplacent les switches rectangulaires)
+   ========================================================================== */
+
+.filter-chips {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 0.6rem;
+  margin: 0 0 1.25rem;
 }
 
-@media screen and (max-width: 767px) {
-  .reserve-settings-space {
-    margin-top: 5rem;
-  }
+.filter-chip {
+  position: relative;
+  display: inline-flex;
+  cursor: pointer;
 }
 
-.filterBox {
-  border-radius: 10px;
-  padding: 10px;
-  background-color: #343a40;
-  display: block;
-  width: fit-content;
+/* Checkbox conservée (id=filter-N pour la navigation clavier, ngModel pour
+   l'état) mais masquée visuellement derrière la pill */
+.filter-chip-input {
+  position: absolute;
+  opacity: 0;
+  pointer-events: none;
 }
 
-.form-check {
-  margin-bottom: 0 !important;
+.filter-chip-label {
+  display: inline-block;
+  padding: 0.35rem 0.95rem;
+  border-radius: var(--radius-pill);
+  background-color: var(--surface);
+  color: var(--text-muted);
+  font-size: 0.85rem;
+  font-weight: 600;
+  white-space: nowrap;
+  transition: background-color 0.2s ease, color 0.2s ease;
+}
+
+.filter-chip:hover .filter-chip-label {
+  background-color: #2f2f2f;
+  color: var(--text);
+}
+
+.filter-chip-input:checked + .filter-chip-label {
+  background-color: var(--accent);
+  color: #fff;
+}
+
+.filter-chip-input:checked:hover + .filter-chip-label {
+  background-color: var(--accent-hover);
+}
+
+.filter-chip-input:focus + .filter-chip-label {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.content-area {
+  padding-top: 1rem;
 }
 
 .clickable {
   cursor: pointer;
 }
 
+/* Flèche retour + titre du nodeStack */
 .go-back-arrow {
-  height: 2.5rem;
-  width: 2.5rem;
-  transition: transform 0.3s ease;
+  height: 2.25rem;
+  width: 2.25rem;
+  color: var(--text-muted);
+  transition: transform 0.3s ease, color 0.2s ease;
 }
 
 .go-back-arrow:hover {
-  transform: scale(125%);
+  transform: scale(1.2);
+  color: var(--text);
 }
 
-.keyword-search-icon {
-  height: 1.75rem;
-  width: 1.75rem;
-  position: absolute;
-  right: 3rem;
-  top: 50%;
-  transform: translateY(-50%);
-  cursor: pointer;
-  transition: transform 0.5s ease;
+.node-title {
+  font-family: var(--font-display);
+  font-weight: 700;
 }
 
-.keyword-search-icon:hover {
-  transform: translateY(-50%) scale(1.1);
-}
-
-.reload-icon {
-  height: 1.75rem;
-  width: 1.75rem;
-  position: absolute;
-  right: 8rem;
-  top: 50%;
-  transform: translateY(-50%);
-  cursor: pointer;
-  transition: transform 0.5s ease;
-}
-
-.reload-icon:hover {
-  transform: translateY(-50%) rotate(360deg) scale(1.1);
-}
-
-.search-box {
-  position: relative;
-  transition: all 0.3s ease;
-}
+/* ==========================================================================
+   Bouton « scroll to top »
+   ========================================================================== */
 
 .scroll-to-top {
   position: fixed;
@@ -122,23 +273,24 @@
   }
 }
 
-.bulk-action-icon {
-  height: 1.75rem;
-  width: 1.75rem;
-  position: absolute;
-  right: 0.5rem;
-  top: 50%;
-  transform: translateY(-50%);
-  cursor: pointer;
-  transition: transform 0.5s ease;
-}
+/* Fenêtres plus étroites : compacter la topbar (le responsive fin est prévu
+   en phase 5) */
+@media screen and (max-width: 991px) {
+  .topbar {
+    gap: 0.25rem 0.75rem;
+    padding: 0.4rem 3%;
+  }
 
-.bulk-action-icon:hover {
-  transform: translateY(-50%) scale(1.1);
-}
+  .brand {
+    font-size: 1.2rem;
+  }
 
-.bulk-action-icon.disabled {
-  opacity: 0.5;
-  cursor: not-allowed;
-  pointer-events: none;
+  .view-tab {
+    margin: 0 0.5rem;
+    font-size: 0.85rem;
+  }
+
+  .topbar-actions {
+    gap: 0.6rem;
+  }
 }
