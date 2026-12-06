@@ -139,64 +139,91 @@ fn http_client() -> Result<Client> {
 
 #[derive(Deserialize, Default)]
 struct TmdbSearchResponse {
+    // TMDB renvoie des champs inattendus (erreurs paginées, etc.) : tout
+    // champ optionnel ici pour ne jamais échouer sur un décodage strict.
+    #[serde(default)]
     results: Vec<TmdbSearchResult>,
 }
 
 #[derive(Deserialize, Default)]
 struct TmdbSearchResult {
+    #[serde(default)]
     id: Option<i64>,
 }
 
 #[derive(Deserialize, Default)]
 struct TmdbMovieDetails {
+    #[serde(default)]
     id: Option<i64>,
+    #[serde(default)]
     title: Option<String>,
+    #[serde(default)]
     original_title: Option<String>,
+    #[serde(default)]
     overview: Option<String>,
+    #[serde(default)]
     runtime: Option<i64>,
+    #[serde(default)]
     vote_average: Option<f64>,
+    #[serde(default)]
     release_date: Option<String>,
+    #[serde(default)]
     genres: Option<Vec<TmdbGenre>>,
+    #[serde(default)]
     poster_path: Option<String>,
+    #[serde(default)]
     backdrop_path: Option<String>,
+    #[serde(default)]
     credits: Option<TmdbCredits>,
+    #[serde(default)]
     videos: Option<TmdbVideos>,
 }
 
 #[derive(Deserialize, Default)]
 struct TmdbGenre {
+    #[serde(default)]
     name: Option<String>,
 }
 
 #[derive(Deserialize, Default)]
 struct TmdbCredits {
+    #[serde(default)]
     cast: Option<Vec<TmdbCastEntry>>,
+    #[serde(default)]
     crew: Option<Vec<TmdbCrewEntry>>,
 }
 
 #[derive(Deserialize, Default)]
 struct TmdbCastEntry {
+    #[serde(default)]
     name: Option<String>,
+    #[serde(default)]
     character: Option<String>,
+    #[serde(default)]
     profile_path: Option<String>,
 }
 
 #[derive(Deserialize, Default)]
 struct TmdbCrewEntry {
+    #[serde(default)]
     name: Option<String>,
+    #[serde(default)]
     job: Option<String>,
 }
 
 #[derive(Deserialize, Default)]
 struct TmdbVideos {
+    #[serde(default)]
     results: Option<Vec<TmdbVideoEntry>>,
 }
 
 #[derive(Deserialize, Default)]
 struct TmdbVideoEntry {
+    #[serde(default)]
     key: Option<String>,
+    #[serde(default)]
     site: Option<String>,
-    #[serde(rename = "type")]
+    #[serde(rename = "type", default)]
     video_type: Option<String>,
 }
 
