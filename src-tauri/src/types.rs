@@ -93,6 +93,66 @@ pub struct Settings {
     pub enable_hwdec: Option<bool>,
     pub always_ask_save: Option<bool>,
     pub enable_gpu: Option<bool>,
+    pub tmdb_api_key: Option<String>,
+}
+
+#[derive(Clone, PartialEq, Debug, Deserialize, Serialize)]
+pub struct StoredMovieMetadata {
+    pub channel_id: i64,
+    pub source: String,
+    pub tmdb_id: Option<i64>,
+    pub title: String,
+    pub original_title: Option<String>,
+    pub year: Option<i64>,
+    pub overview: Option<String>,
+    pub rating: Option<f64>,
+    pub genres: Option<String>,
+    pub runtime: Option<i64>,
+    pub cast_json: Option<String>,
+    pub director: Option<String>,
+    pub poster_url: Option<String>,
+    pub backdrop_url: Option<String>,
+    pub trailer_key: Option<String>,
+    pub trailer_site: Option<String>,
+    pub fetched_at: Option<i64>,
+}
+
+#[derive(Clone, PartialEq, Debug, Deserialize, Serialize)]
+pub struct CastMember {
+    pub name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub character: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub profile_url: Option<String>,
+}
+
+#[derive(Clone, PartialEq, Debug, Deserialize, Serialize)]
+pub struct MovieMetadata {
+    pub channel_id: i64,
+    pub source: String,
+    pub title: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub original_title: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub year: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub overview: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rating: Option<f64>,
+    pub genres: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub runtime: Option<i64>,
+    pub cast: Vec<CastMember>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub director: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub poster_url: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub backdrop_url: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub trailer_key: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub trailer_site: Option<String>,
 }
 
 #[derive(Clone, PartialEq, Debug, Deserialize, Serialize)]

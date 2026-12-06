@@ -5,7 +5,7 @@ use crate::log::log;
 use crate::sort_type;
 use crate::types::{
     ChannelPreserve, CustomChannel, CustomChannelExtraData, EPGNotify, ExportedGroup, Group,
-    IdName, Season,
+    IdName, Season, StoredMovieMetadata,
 };
 use crate::{
     media_type, source_type,
@@ -231,6 +231,32 @@ fn apply_migrations() -> Result<()> {
         M::up(
             r#"
               ALTER TABLE sources ADD COLUMN last_updated integer;
+              ANALYZE;
+            "#,
+        ),
+        M::up(
+            r#"
+              CREATE TABLE IF NOT EXISTS "movie_metadata" (
+                "channel_id"     INTEGER PRIMARY KEY,
+                "source"         varchar(10),
+                "tmdb_id"        INTEGER,
+                "title"          varchar(300),
+                "original_title" varchar(300),
+                "year"           INTEGER,
+                "overview"       TEXT,
+                "rating"         REAL,
+                "genres"         varchar(300),
+                "runtime"        INTEGER,
+                "cast_json"      TEXT,
+                "director"       varchar(300),
+                "poster_url"     varchar(500),
+                "backdrop_url"   varchar(500),
+                "trailer_key"    varchar(50),
+                "trailer_site"   varchar(20),
+                "fetched_at"     INTEGER,
+                FOREIGN KEY (channel_id) REFERENCES channels(id) ON DELETE CASCADE
+              );
+              CREATE INDEX IF NOT EXISTS index_movie_metadata_source ON movie_metadata(source);
               ANALYZE;
             "#,
         ),
@@ -1834,4 +1860,104 @@ pub fn update_source_last_updated(source_id: i64) -> Result<()> {
         params![chrono::Utc::now().timestamp(), source_id],
     )?;
     Ok(())
+}
+
+pub fn get_channel_by_id(id: i64) -> Result<Channel> {
+    let sql = get_conn()?;
+    Ok(sql.query_row(
+        r#"
+        SELECT * FROM channels WHERE id = ?
+    "#,
+        params![id],
+        row_to_channel,
+    )?)
+}
+
+pub fn get_movie_metadata(channel_id: i64) -> Result<Option<StoredMovieMetadata>> {
+    let sql = get_conn()?;
+    let metadata = sql
+        .query_row(
+            r#"
+            SELECT * FROM movie_metadata WHERE channel_id = ?
+        "#,
+            params![channel_id],
+            row_to_stored_movie_metadata,
+        )
+        .optional()?;
+    Ok(metadata)
+}
+
+pub fn upsert_movie_metadata(metadata: &StoredMovieMetadata) -> Result<()> {
+    let sql = get_conn()?;
+    sql.execute(
+        r#"
+        INSERT INTO movie_metadata (
+            channel_id, source, tmdb_id, title, original_title, year, overview, rating,
+            genres, runtime, cast_json, director, poster_url, backdrop_url,
+            trailer_key, trailer_site, fetched_at
+        )
+        VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)
+        ON CONFLICT(channel_id) DO UPDATE SET
+            source = ?2,
+            tmdb_id = ?3,
+            title = ?4,
+            original_title = ?5,
+            year = ?6,
+            overview = ?7,
+            rating = ?8,
+            genres = ?9,
+            runtime = ?10,
+            cast_json = ?11,
+            director = ?12,
+            poster_url = ?13,
+            backdrop_url = ?14,
+            trailer_key = ?15,
+            trailer_site = ?16,
+            fetched_at = ?17
+        "#,
+        params![
+            metadata.channel_id,
+            metadata.source,
+            metadata.tmdb_id,
+            metadata.title,
+            metadata.original_title,
+            metadata.year,
+            metadata.overview,
+            metadata.rating,
+            metadata.genres,
+            metadata.runtime,
+            metadata.cast_json,
+            metadata.director,
+            metadata.poster_url,
+            metadata.backdrop_url,
+            metadata.trailer_key,
+            metadata.trailer_site,
+            metadata.fetched_at,
+        ],
+    )?;
+    Ok(())
+}
+
+fn row_to_stored_movie_metadata(
+    row: &Row,
+) -> std::result::Result<StoredMovieMetadata, rusqlite::Error> {
+    Ok(StoredMovieMetadata {
+        channel_id: row.get("channel_id")?,
+        source: row.get("source")?,
+        tmdb_id: row.get("tmdb_id")?,
+        title: row.get("title")?,
+        original_title: row.get("original_title")?,
+        year: row.get("year")?,
+        overview: row.get("overview")?,
+        rating: row.get("rating")?,
+        genres: row.get("genres")?,
+        runtime: row.get("runtime")?,
+        cast_json: row.get("cast_json")?,
+        director: row.get("director")?,
+        poster_url: row.get("poster_url")?,
+        backdrop_url: row.get("backdrop_url")?,
+        trailer_key: row.get("trailer_key")?,
+        trailer_site: row.get("trailer_site")?,
+        fetched_at: row.get("fetched_at")?,
+    })
 }
