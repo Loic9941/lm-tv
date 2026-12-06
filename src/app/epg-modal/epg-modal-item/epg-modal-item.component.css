@@ -1,6 +1,6 @@
 .epg-item {
-  border-radius: 0.25rem;
-  background-color: #343a40;
+  border-radius: var(--radius-card);
+  background-color: var(--surface);
   width: 100%;
   padding: 1rem;
   position: relative;
@@ -8,7 +8,7 @@
 
 .thin-line {
   height: 1px;
-  background-color: white;
+  background-color: var(--text);
   width: 100%;
   margin: 0;
 }
@@ -18,7 +18,7 @@
   width: 2rem;
   cursor: pointer;
   transition: transform 0.3s ease;
-  color: white;
+  color: var(--text);
 }
 
 .timeshift {
@@ -26,7 +26,7 @@
   width: 2rem;
   cursor: pointer;
   transition: transform 0.3s ease;
-  color: white;
+  color: var(--text);
 }
 
 .loading {

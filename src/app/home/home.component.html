@@ -114,11 +114,10 @@
     </div>
 
     <!-- Mode grille (autres onglets, ou recherche saisie) : colonnes alignées
-         sur gridColumns() (nav()) et les breakpoints Bootstrap -->
-    <div class="row gy-3" *ngIf="!isBrowseMode()" [@fade]="channelsVisible ? 'visible' : 'hidden'">
+         sur gridColumns() (nav()) via .channels-grid (CSS scopé ci-dessus) -->
+    <div class="channels-grid" *ngIf="!isBrowseMode()" [@fade]="channelsVisible ? 'visible' : 'hidden'">
       <app-channel-tile [attr.id]="i == 0 ? 'first' : null" *ngFor="let channel of channels; let i = index"
-        class="col-1 col-sm-2 col-md-3 col-lg-4 col-xl-5 col-xxl-6" [id]="i" [channel]="channel"
-        [viewMode]="viewType"></app-channel-tile>
+        [id]="i" [channel]="channel" [viewMode]="viewType"></app-channel-tile>
     </div>
   </div>
 

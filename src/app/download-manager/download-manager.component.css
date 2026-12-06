@@ -1,28 +1,31 @@
+/* Panneau de téléchargement : couleurs alignées sur les tokens de
+   src/styles.css (redesign phase 5). */
+
 .download-box {
   width: 320px;
-  background-color: #353a3f;
-  border: 1px solid #444;
-  border-radius: 0.5rem;
+  background-color: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-card);
   overflow: hidden;
 }
 
 .download-header {
-  background-color: #202124;
-  border-bottom: 1px solid #444;
+  background-color: var(--bg-elevated);
+  border-bottom: 1px solid var(--border);
 }
 
 button.btn-outline-light {
-  border-color: #666;
-  color: #ccc;
+  border-color: var(--text-muted);
+  color: var(--text-muted);
 }
 
 button.btn-outline-light:hover {
-  background-color: #444;
-  border-color: #888;
+  background-color: var(--surface-hover);
+  border-color: var(--text-muted);
 }
 
 .progress {
-  background-color: #2b2d30;
+  background-color: var(--bg);
 }
 
 .stop {

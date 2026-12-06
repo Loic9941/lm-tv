@@ -1,6 +1,11 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
+import { FormsModule } from '@angular/forms';
+import { NgbActiveModal, NgbModalModule } from '@ng-bootstrap/ng-bootstrap';
+import { ToastrModule } from 'ngx-toastr';
 
 import { EditGroupModalComponent } from './edit-group-modal.component';
+import { GroupNameExistsValidator } from './validators/group-name-exists.directive';
+import '../testing/tauri-stub';
 
 describe('EditGroupModalComponent', () => {
   let component: EditGroupModalComponent;
@@ -8,10 +13,17 @@ describe('EditGroupModalComponent', () => {
 
   beforeEach(async () => {
     await TestBed.configureTestingModule({
-      declarations: [EditGroupModalComponent]
+      imports: [
+        FormsModule,
+        NgbModalModule,
+        // MemoryService/ErrorService dépendent de ToastrService et NgbModal.
+        ToastrModule.forRoot(),
+      ],
+      declarations: [EditGroupModalComponent, GroupNameExistsValidator],
+      providers: [NgbActiveModal],
     })
-    .compileComponents();
-    
+      .compileComponents();
+
     fixture = TestBed.createComponent(EditGroupModalComponent);
     component = fixture.componentInstance;
     fixture.detectChanges();

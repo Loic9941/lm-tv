@@ -1,6 +1,10 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
+import { FormsModule } from '@angular/forms';
+import { NgbActiveModal, NgbModalModule, NgbTypeaheadModule } from '@ng-bootstrap/ng-bootstrap';
+import { ToastrModule } from 'ngx-toastr';
 
 import { DeleteGroupModalComponent } from './delete-group-modal.component';
+import '../testing/tauri-stub';
 
 describe('DeleteGroupModalComponent', () => {
   let component: DeleteGroupModalComponent;
@@ -8,10 +12,18 @@ describe('DeleteGroupModalComponent', () => {
 
   beforeEach(async () => {
     await TestBed.configureTestingModule({
-      declarations: [DeleteGroupModalComponent]
+      imports: [
+        FormsModule,
+        NgbTypeaheadModule,
+        NgbModalModule,
+        // MemoryService/ErrorService dépendent de ToastrService et NgbModal.
+        ToastrModule.forRoot(),
+      ],
+      declarations: [DeleteGroupModalComponent],
+      providers: [NgbActiveModal],
     })
-    .compileComponents();
-    
+      .compileComponents();
+
     fixture = TestBed.createComponent(DeleteGroupModalComponent);
     component = fixture.componentInstance;
     fixture.detectChanges();

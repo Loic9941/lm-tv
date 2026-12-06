@@ -108,7 +108,18 @@
 }
 
 #search:focus {
-  background-color: #2f2f2f;
+  background-color: var(--surface-hover);
+}
+
+/* État replié (40px) : placeholder masqué pour ne laisser voir que la
+   loupe — sinon le texte déborde de la pill et chevauche l'icône.
+   Réapparaît une fois la pill dépliée au focus. */
+#search::placeholder {
+  color: transparent;
+}
+
+#search:focus::placeholder {
+  color: var(--text-muted);
 }
 
 /* Icônes ghost de la topbar (keywords, reload, bulk, settings) */
@@ -186,13 +197,13 @@
 }
 
 .filter-chip:hover .filter-chip-label {
-  background-color: #2f2f2f;
+  background-color: var(--surface-hover);
   color: var(--text);
 }
 
 .filter-chip-input:checked + .filter-chip-label {
   background-color: var(--accent);
-  color: #fff;
+  color: var(--text);
 }
 
 .filter-chip-input:checked:hover + .filter-chip-label {
@@ -207,6 +218,27 @@
 .content-area {
   padding-top: 1rem;
 }
+
+/* ==========================================================================
+   Grille (mode recherche / autres onglets) : le nombre de colonnes suit
+   gridColumns() de home.component.ts (nav clavier ±colonnes). Les classes
+   col-* de Bootstrap ne permettaient pas 5 colonnes (grille 12) et ne
+   correspondaient pas à gridColumns() ; on utilise une grille CSS avec les
+   breakpoints Bootstrap (sm 576, md 768, lg 992, xl 1200, xxl 1400).
+   ========================================================================== */
+
+.channels-grid {
+  --grid-cols: 1;
+  display: grid;
+  grid-template-columns: repeat(var(--grid-cols), minmax(0, 1fr));
+  gap: 1rem;
+}
+
+@media screen and (min-width: 576px) { .channels-grid { --grid-cols: 2; } }
+@media screen and (min-width: 768px) { .channels-grid { --grid-cols: 3; } }
+@media screen and (min-width: 992px) { .channels-grid { --grid-cols: 4; } }
+@media screen and (min-width: 1200px) { .channels-grid { --grid-cols: 5; } }
+@media screen and (min-width: 1400px) { .channels-grid { --grid-cols: 6; } }
 
 /* ==========================================================================
    Mode browse « style Netflix » (phase 4) : hero + rangées
@@ -249,7 +281,7 @@
   right: 2rem;
   width: 3rem;
   height: 3rem;
-  background-color: #0d6efd;
+  background-color: var(--accent);
   border-radius: 50%;
   display: flex;
   justify-content: center;
@@ -263,13 +295,13 @@
 
 .scroll-to-top:hover {
   transform: scale(1.1);
-  background-color: #0b5ed7;
+  background-color: var(--accent-hover);
 }
 
 .scroll-to-top svg {
   width: 2rem;
   height: 2rem;
-  color: white;
+  color: var(--text);
 }
 
 @keyframes popIn {
@@ -282,8 +314,7 @@
   }
 }
 
-/* Fenêtres plus étroites : compacter la topbar (le responsive fin est prévu
-   en phase 5) */
+/* Fenêtres plus étroites : compacter la topbar */
 @media screen and (max-width: 991px) {
   .topbar {
     gap: 0.25rem 0.75rem;
@@ -301,5 +332,31 @@
 
   .topbar-actions {
     gap: 0.6rem;
+  }
+}
+
+/* Petit écran (< 768px) : les onglets défilent horizontalement au lieu de
+   casser la topbar. Ils restent dans le DOM (IDs viewMode-N intacts, le focus
+   programme continue de fonctionner — focus() scrolle le conteneur). */
+@media screen and (max-width: 767px) {
+  .view-tabs {
+    min-width: 0;
+    flex: 1 1 auto;
+    overflow-x: auto;
+    scrollbar-width: none; /* Firefox */
+  }
+
+  .view-tabs::-webkit-scrollbar {
+    display: none; /* WebKit */
+  }
+
+  .view-tab {
+    flex-shrink: 0;
+  }
+
+  /* Recherche dépliée plus contenue pour ne pas recouvrir les actions */
+  #search:focus,
+  #search:not(:placeholder-shown) {
+    width: 180px;
   }
 }

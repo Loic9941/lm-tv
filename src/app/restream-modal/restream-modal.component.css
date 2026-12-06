@@ -1,10 +1,10 @@
 .notice {
   font-size: 0.9rem;
-  color: lightgray;
+  color: var(--text-muted);
 }
 
 .box {
-  background-color: black; /* Dark background similar to a code editor */
+  background-color: var(--bg); /* Fond sombre type éditeur de code */
   padding: 10px; /* Add padding for readability */
   border-radius: 4px; /* Rounded corners (optional) */
 }

@@ -1,6 +1,9 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
+import { NgbActiveModal, NgbModalModule } from '@ng-bootstrap/ng-bootstrap';
+import { ToastrModule } from 'ngx-toastr';
 
 import { WhatsNewModalComponent } from './whats-new-modal.component';
+import '../testing/tauri-stub';
 
 describe('WhatsNewModalComponent', () => {
   let component: WhatsNewModalComponent;
@@ -8,10 +11,16 @@ describe('WhatsNewModalComponent', () => {
 
   beforeEach(async () => {
     await TestBed.configureTestingModule({
-      declarations: [WhatsNewModalComponent]
+      imports: [
+        NgbModalModule,
+        // MemoryService dépend de ToastrService et NgbModal.
+        ToastrModule.forRoot(),
+      ],
+      declarations: [WhatsNewModalComponent],
+      providers: [NgbActiveModal],
     })
-    .compileComponents();
-    
+      .compileComponents();
+
     fixture = TestBed.createComponent(WhatsNewModalComponent);
     component = fixture.componentInstance;
     fixture.detectChanges();

@@ -1,5 +1,5 @@
 :host {
-    background-color: #292b2c;
-    color: white;
+    background-color: var(--bg-elevated);
+    color: var(--text);
     border-radius: 20px;
 }

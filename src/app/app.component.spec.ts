@@ -1,15 +1,23 @@
 import { TestBed } from '@angular/core/testing';
 import { RouterTestingModule } from '@angular/router/testing';
+import { NgbModalModule } from '@ng-bootstrap/ng-bootstrap';
+import { ToastrModule } from 'ngx-toastr';
+
 import { AppComponent } from './app.component';
+import { DownloadManagerComponent } from './download-manager/download-manager.component';
+import './testing/tauri-stub';
 
 describe('AppComponent', () => {
   beforeEach(async () => {
     await TestBed.configureTestingModule({
       imports: [
-        RouterTestingModule
+        RouterTestingModule,
+        NgbModalModule,
+        ToastrModule.forRoot(),
       ],
       declarations: [
-        AppComponent
+        AppComponent,
+        DownloadManagerComponent,
       ],
     }).compileComponents();
   });
@@ -26,10 +34,11 @@ describe('AppComponent', () => {
     expect(app.title).toEqual('open-tv');
   });
 
-  it('should render title', () => {
+  it('should not render the download manager when there are no downloads', () => {
     const fixture = TestBed.createComponent(AppComponent);
     fixture.detectChanges();
     const compiled = fixture.nativeElement as HTMLElement;
-    expect(compiled.querySelector('h1')?.textContent).toContain('Hello, open-tv');
+    expect(compiled.querySelector('router-outlet')).toBeTruthy();
+    expect(compiled.querySelector('app-download-manager')).toBeNull();
   });
 });

@@ -14,11 +14,17 @@
   --bg: #141414;
   --bg-elevated: #181818;
   --surface: #202124;
+  --surface-hover: #2f2f2f;
   --text: #ffffff;
   --text-muted: #b3b3b3;
   --accent: #0d6efd;
   --accent-hover: #0b5ed7;
   --focus-ring: #ffffff;
+  --favorite: #ffc107;
+
+  /* Bordures & séparateurs */
+  --border: #3a3a3a;
+  --border-strong: #4a4a4a;
 
   /* Formes & élévation */
   --radius-card: 6px;
@@ -83,8 +89,8 @@ body {
   font-weight: 600;
 }
 
-/* Boutons groupés (onglets de vue) et boutons actifs : hover subtil
-   adapté au thème sombre (sera remplacé par des liens textuels en phase 3). */
+/* Boutons groupés et boutons actifs : hover subtil adapté au thème sombre
+   (utilisé notamment par les boutons de la vue setup). */
 .btn-group .btn,
 .btn.active {
   --bs-btn-hover-bg: rgba(255, 255, 255, 0.08);
@@ -94,7 +100,7 @@ body {
 .form-control {
   background-color: var(--surface);
   color: var(--text);
-  border-color: #3a3a3a;
+  border-color: var(--border);
 }
 
 .form-control::placeholder {
@@ -171,47 +177,42 @@ body {
 }
 
 ::-webkit-scrollbar-thumb {
-  background-color: #3a3a3a;
+  background-color: var(--border);
   border-radius: var(--radius-pill);
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background-color: #4a4a4a;
+  background-color: var(--border-strong);
 }
 
 /* Firefox */
 * {
   scrollbar-width: thin;
-  scrollbar-color: #3a3a3a transparent;
+  scrollbar-color: var(--border) transparent;
 }
 
 /* ==========================================================================
    Divers
    ========================================================================== */
 
-/* Bouton « scroll to top » (accueil) : les styles scopés du composant ont
-   une spécificité supérieure, d'où les !important (à revoir en phase 5). */
-.scroll-to-top {
-  background-color: var(--surface) !important;
-}
-
-.scroll-to-top:hover {
-  background-color: #2f2f2f !important;
-}
-
+/* Modale d'aide clavier (ng-keyboard-shortcuts-help) : le thème de la librairie
+   est clair (#fff), on l'aligne sur la palette. Les !important sont nécessaires
+   car les styles scopés du composant librairie ont une spécificité supérieure. */
 .help-modal__container {
   .help-modal {
-    background-color: #202124 !important;
+    background-color: var(--surface) !important;
+    border-radius: var(--radius-card);
 
     .item {
-      background-color: #202124 !important;
+      background-color: var(--surface) !important;
 
       .key {
-        background-color: #202124 !important;
+        background-color: var(--bg) !important;
+        border-color: var(--border-strong) !important;
       }
 
       .description {
-        color: white !important;
+        color: var(--text) !important;
       }
     }
   }

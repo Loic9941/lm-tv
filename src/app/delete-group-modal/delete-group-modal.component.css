@@ -1,8 +1,3 @@
-.text-small {
-    font-size: 0.85rem;
-    color: lightgray;
-}
-
 .error {
     font-size: 0.9rem;
     padding-left: 0;
@@ -34,5 +29,5 @@ button:hover .trash-lid {
 
 .notice {
     font-size: 0.9rem;
-    color: lightgray;
+    color: var(--text-muted);
 }

@@ -1,3 +1,10 @@
+/* ==========================================================================
+   Écran de chargement : téléviseur rétro avec image de test.
+   Les couleurs de l'image de test (bandes SMPTE) sont volontairement
+   « hors palette » — c'est l'identité visuelle de l'écran de chargement.
+   Seuls le texte et la lueur sont alignés sur les tokens (phase 5).
+   ========================================================================== */
+
 .tv-container {
     position: relative;
     width: 300px;
@@ -59,7 +66,7 @@
         box-shadow: none
     }
     30%, 80% {
-        box-shadow: 0 0 20px gray
+        box-shadow: 0 0 20px var(--text-muted)
     }
     90%, 100% {
         box-shadow: none
@@ -70,7 +77,7 @@
     text-align: center;
     margin-top: 20px;
     font-size: 18px;
-    color: white;
+    color: var(--text);
     position: relative;
     height: 40px; /* Adjust based on text height */
     overflow: hidden;
@@ -91,9 +98,4 @@
     90%, 100% {
         opacity: 0;
     }
-}
-
-.loading-center {
-    text-align: center;
-    margin-top: 20%;
 }
