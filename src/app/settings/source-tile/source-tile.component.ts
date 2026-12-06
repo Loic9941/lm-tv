@@ -27,7 +27,7 @@ export class SourceTileComponent {
   sourceTypeEnum = SourceType;
   editing = false;
   editableSource: Source = {};
-  defaultUserAgent = "Fred TV";
+  defaultUserAgent = "LM TV";
 
   constructor(
     public memory: MemoryService,

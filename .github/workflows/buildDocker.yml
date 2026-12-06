@@ -14,7 +14,7 @@ jobs:
       packages: write
 
     env:
-      IMAGE_NAME: open-tv
+      IMAGE_NAME: lm-tv
 
     steps:
       - name: Checkout repository
@@ -36,7 +36,7 @@ jobs:
           context: .
           push: true
           tags: |
-            ghcr.io/fredolx/open-tv:latest
-            ghcr.io/fredolx/open-tv:${{ github.sha }}
+            ghcr.io/${{ github.repository_owner }}/lm-tv:latest
+            ghcr.io/${{ github.repository_owner }}/lm-tv:${{ github.sha }}
           build-args: |
              pkgver=${{ github.sha }}

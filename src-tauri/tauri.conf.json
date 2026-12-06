@@ -1,9 +1,9 @@
 {
-  "productName": "Fred TV",
+  "productName": "LM TV",
   "version": "1.9.1",
   "identifier": "dev.fredol.open-tv",
   "build": {
-    "frontendDist": "../dist/open-tv/browser",
+    "frontendDist": "../dist/lm-tv/browser",
     "devUrl": "http://localhost:4200",
     "beforeDevCommand": "npm run start",
     "beforeBuildCommand": "ng build --configuration=production"
@@ -11,7 +11,7 @@
   "app": {
     "windows": [
       {
-        "title": "Fred TV (v1.9.1)",
+        "title": "LM TV (v1.9.1)",
         "width": 800,
         "height": 600,
         "resizable": true,

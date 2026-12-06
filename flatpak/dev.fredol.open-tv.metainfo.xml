@@ -3,7 +3,7 @@
   <id>dev.fredol.open-tv</id>
   <metadata_license>CC0-1.0</metadata_license>
   <project_license>GPL-2.0</project_license>
-  <name>Fred TV</name>
+  <name>LM TV</name>
   <summary>Fast And Powerful IPTV App</summary>
   <content_rating type="oars-1.1" />
   <branding>
@@ -22,7 +22,6 @@
       <li>Refresh your sources when you need it 🔄</li>
       <li>Add channels to favorites 🌟</li>
     </ul>
-    <p>PLEASE consider donating, I've been developing this app solo for the past 2 years! Instructions on my github (https://github.com/Fredolx/open-tv)</p>
   </description>
     <categories>
     <category>AudioVideo</category>
