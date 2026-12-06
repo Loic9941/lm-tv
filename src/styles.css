@@ -2,10 +2,201 @@
 @import "ngx-toastr/toastr";
 @import "@angular/material/prebuilt-themes/pink-bluegrey.css";
 @import "./assets/css/roboto.css";
+@import "./assets/css/fonts.css";
+
+/* ==========================================================================
+   Design tokens — redesign « style Netflix » (phase 1)
+   Consommés par les phases suivantes (cartes, header, rangées).
+   ========================================================================== */
+
+:root {
+  /* Palette */
+  --bg: #141414;
+  --bg-elevated: #181818;
+  --surface: #202124;
+  --text: #ffffff;
+  --text-muted: #b3b3b3;
+  --accent: #0d6efd;
+  --accent-hover: #0b5ed7;
+  --focus-ring: #ffffff;
+
+  /* Formes & élévation */
+  --radius-card: 6px;
+  --radius-pill: 999px;
+  --shadow-card: 0 8px 24px rgba(0, 0, 0, 0.5);
+
+  /* Typographie auto-hébergée (voir assets/css/fonts.css — aucun CDN) */
+  --font-body: "Inter", "Roboto", sans-serif;
+  --font-display: "Montserrat", "Inter", "Roboto", sans-serif;
+}
+
+/* ==========================================================================
+   Base
+   ========================================================================== */
+
+html {
+  overflow-y: scroll;
+}
+
+html,
+body {
+  height: fit-content;
+  user-select: none;
+}
 
 body {
-  background-color: #202124;
-  color: white;
+  margin: 0;
+  background-color: var(--bg);
+  color: var(--text);
+  font-family: var(--font-body);
+}
+
+/* ==========================================================================
+   Overrides Bootstrap
+   ========================================================================== */
+
+.btn-primary {
+  --bs-btn-bg: var(--accent);
+  --bs-btn-border-color: var(--accent);
+  --bs-btn-hover-bg: var(--accent-hover);
+  --bs-btn-hover-border-color: var(--accent-hover);
+  --bs-btn-active-bg: var(--accent-hover);
+  --bs-btn-active-border-color: var(--accent-hover);
+  --bs-btn-disabled-bg: var(--accent);
+  --bs-btn-disabled-border-color: var(--accent);
+  border-radius: 4px;
+  font-weight: 600;
+}
+
+.btn-outline-primary {
+  --bs-btn-color: var(--accent);
+  --bs-btn-border-color: var(--accent);
+  --bs-btn-hover-color: #fff;
+  --bs-btn-hover-bg: var(--accent);
+  --bs-btn-hover-border-color: var(--accent);
+  --bs-btn-active-color: #fff;
+  --bs-btn-active-bg: var(--accent-hover);
+  --bs-btn-active-border-color: var(--accent-hover);
+  --bs-btn-disabled-color: var(--accent);
+  --bs-btn-disabled-border-color: var(--accent);
+  border-radius: 4px;
+  font-weight: 600;
+}
+
+/* Boutons groupés (onglets de vue) et boutons actifs : hover subtil
+   adapté au thème sombre (sera remplacé par des liens textuels en phase 3). */
+.btn-group .btn,
+.btn.active {
+  --bs-btn-hover-bg: rgba(255, 255, 255, 0.08);
+  --bs-btn-hover-border-color: transparent;
+}
+
+.form-control {
+  background-color: var(--surface);
+  color: var(--text);
+  border-color: #3a3a3a;
+}
+
+.form-control::placeholder {
+  color: var(--text-muted);
+  opacity: 1;
+}
+
+.form-control:focus {
+  background-color: var(--surface);
+  color: var(--text);
+  border-color: var(--accent);
+  box-shadow: 0 0 0 0.25rem rgba(13, 110, 253, 0.25);
+}
+
+/* Switches / cases à cocher (setup, settings) */
+.form-check-input:checked {
+  background-color: var(--accent);
+  border-color: var(--accent);
+}
+
+/* ==========================================================================
+   Overrides Angular Material (menus contextuels)
+   Le thème pink-bluegrey reste importé, on surcharge ses variables/couleurs.
+   ========================================================================== */
+
+.mat-mdc-menu-panel {
+  --mat-menu-container-color: #1f1f1f;
+  background-color: #1f1f1f;
+}
+
+.mat-mdc-menu-item {
+  color: var(--text);
+}
+
+.mat-mdc-menu-item:hover {
+  background-color: rgba(255, 255, 255, 0.08);
+}
+
+/* ==========================================================================
+   Overrides ngx-toastr
+   ========================================================================== */
+
+.toast-container .ngx-toastr {
+  background-color: #1f1f1f;
+  color: var(--text);
+  border-left: 3px solid var(--accent);
+}
+
+.toast-container .ngx-toastr .toast-title,
+.toast-container .ngx-toastr .toast-message {
+  color: var(--text);
+}
+
+/* ==========================================================================
+   Modals (ng-bootstrap)
+   ========================================================================== */
+
+.modal-content {
+  border-radius: 22px !important;
+  background-color: var(--bg-elevated);
+}
+
+/* ==========================================================================
+   Scrollbars (fines, discrètes)
+   ========================================================================== */
+
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background-color: #3a3a3a;
+  border-radius: var(--radius-pill);
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background-color: #4a4a4a;
+}
+
+/* Firefox */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: #3a3a3a transparent;
+}
+
+/* ==========================================================================
+   Divers
+   ========================================================================== */
+
+/* Bouton « scroll to top » (accueil) : les styles scopés du composant ont
+   une spécificité supérieure, d'où les !important (à revoir en phase 5). */
+.scroll-to-top {
+  background-color: var(--surface) !important;
+}
+
+.scroll-to-top:hover {
+  background-color: #2f2f2f !important;
 }
 
 .help-modal__container {
@@ -26,11 +217,6 @@ body {
   }
 }
 
-.modal-content {
-  border-radius: 22px !important;
-  background-color: #292b2c;
-}
-
 .selectable {
   user-select: text;
 }
@@ -42,19 +228,4 @@ p {
 
 .bs-col-padding {
   padding-left: 1rem !important;
-}
-
-html {
-  overflow-y: scroll;
-}
-
-html,
-body {
-  height: fit-content;
-  user-select: none;
-}
-
-body {
-  margin: 0;
-  font-family: "Roboto", sans-serif;
 }

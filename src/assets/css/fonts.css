@@ -1,0 +1,63 @@
+/*
+ * Self-hosted display & body fonts (offline app — no CDN).
+ *
+ * Inter      — Copyright 2020 The Inter Project Authors
+ *              https://github.com/rsms/inter
+ * Montserrat — Copyright 2011 The Montserrat Project Authors
+ *              https://github.com/JulietaUla/Montserrat
+ *
+ * Both fonts are licensed under the SIL Open Font License 1.1:
+ * https://openfontlicense.org
+ *
+ * Files are the latin-subset woff2 builds distributed by the
+ * @fontsource packages (https://fontsource.org).
+ */
+
+/* ---------- Inter (body) ---------- */
+
+@font-face {
+    font-family: 'Inter';
+    font-style: normal;
+    font-weight: 400;
+    /* Regular */
+    src: url('../fonts/Inter-Regular.woff2') format('woff2');
+    font-display: swap;
+}
+
+@font-face {
+    font-family: 'Inter';
+    font-style: normal;
+    font-weight: 500;
+    /* Medium */
+    src: url('../fonts/Inter-Medium.woff2') format('woff2');
+    font-display: swap;
+}
+
+@font-face {
+    font-family: 'Inter';
+    font-style: normal;
+    font-weight: 600;
+    /* SemiBold */
+    src: url('../fonts/Inter-SemiBold.woff2') format('woff2');
+    font-display: swap;
+}
+
+/* ---------- Montserrat (display: brand, row titles, card titles) ---------- */
+
+@font-face {
+    font-family: 'Montserrat';
+    font-style: normal;
+    font-weight: 700;
+    /* Bold */
+    src: url('../fonts/Montserrat-Bold.woff2') format('woff2');
+    font-display: swap;
+}
+
+@font-face {
+    font-family: 'Montserrat';
+    font-style: normal;
+    font-weight: 800;
+    /* ExtraBold */
+    src: url('../fonts/Montserrat-ExtraBold.woff2') format('woff2');
+    font-display: swap;
+}
