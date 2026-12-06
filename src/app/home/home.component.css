@@ -208,6 +208,15 @@
   padding-top: 1rem;
 }
 
+/* ==========================================================================
+   Mode browse « style Netflix » (phase 4) : hero + rangées
+   (les styles des rangées/du hero sont scopés dans leurs composants)
+   ========================================================================== */
+
+.browse-area {
+  padding-top: 0.25rem;
+}
+
 .clickable {
   cursor: pointer;
 }

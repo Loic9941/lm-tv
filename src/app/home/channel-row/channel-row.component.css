@@ -1,0 +1,96 @@
+/* ==========================================================================
+   Rangée horizontale défilante « style Netflix » (redesign phase 4)
+   Tokens consommés : --font-display, --radius-card (src/styles.css, phase 1).
+   ========================================================================== */
+
+.channel-row {
+  margin-bottom: 1.75rem;
+}
+
+.row-title {
+  font-family: var(--font-display);
+  font-weight: 700;
+  font-size: 1.2rem;
+  color: var(--text);
+  margin-bottom: 0.6rem;
+}
+
+.row-scroller {
+  position: relative;
+}
+
+/* Conteneur défilant : scrollbar masquée, snap doux.
+   Le padding (et le margin négatif qui l'annule visuellement) laisse la place
+   au zoom au survol/focus des cartes sans qu'il soit rogné. */
+.row-scroll {
+  display: flex;
+  gap: 0.75rem;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scroll-snap-type: x proximity;
+  scroll-behavior: smooth;
+  scroll-padding-inline: 12px;
+  padding: 12px;
+  margin: -12px;
+  scrollbar-width: none; /* Firefox */
+}
+
+.row-scroll::-webkit-scrollbar {
+  display: none; /* WebKit */
+}
+
+.row-card {
+  flex: 0 0 auto;
+  width: 240px;
+  scroll-snap-align: start;
+}
+
+/* Flèches souris (superposées) : jamais atteignables au clavier
+   (tabindex=-1 + aria-hidden posés dans le template) pour ne pas polluer
+   la navigation clavier / télécommande. */
+.row-arrow {
+  position: absolute;
+  top: 50%;
+  transform: translateY(-50%);
+  z-index: 3;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 2.5rem;
+  height: 5rem;
+  border: none;
+  border-radius: var(--radius-card);
+  background-color: rgba(0, 0, 0, 0.5);
+  color: var(--text);
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity 0.2s ease, background-color 0.2s ease;
+}
+
+.row-scroller:hover .row-arrow {
+  opacity: 1;
+}
+
+.row-arrow:hover {
+  background-color: rgba(0, 0, 0, 0.75);
+}
+
+.row-arrow svg {
+  width: 1.6rem;
+  height: 1.6rem;
+}
+
+.row-arrow-left {
+  left: 0;
+}
+
+.row-arrow-right {
+  right: 0;
+}
+
+/* Petites fenêtres : cartes plus larges relatively (≈2 cartes visibles) */
+@media screen and (max-width: 576px) {
+  .row-card {
+    width: 45vw;
+  }
+}

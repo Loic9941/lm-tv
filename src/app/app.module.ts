@@ -15,6 +15,8 @@ import { SourceNameExistsValidator } from './setup/validators/source-name-exists
 import { NotEmptyValidatorDirective } from './setup/validators/not-empty-validator.directive';
 import { ConfirmModalComponent } from './setup/confirm-modal/confirm-modal.component';
 import { HomeComponent } from './home/home.component';
+import { HeroBannerComponent } from './home/hero-banner/hero-banner.component';
+import { ChannelRowComponent } from './home/channel-row/channel-row.component';
 import { ChannelTileComponent } from './channel-tile/channel-tile.component';
 import { SettingsComponent } from './settings/settings.component';
 import { SourceTileComponent } from './settings/source-tile/source-tile.component';
@@ -46,6 +48,8 @@ import { TimeUntilPipe } from './pipes/time-until.pipe';
     NotEmptyValidatorDirective,
     ConfirmModalComponent,
     HomeComponent,
+    HeroBannerComponent,
+    ChannelRowComponent,
     ChannelTileComponent,
     SettingsComponent,
     SourceTileComponent,

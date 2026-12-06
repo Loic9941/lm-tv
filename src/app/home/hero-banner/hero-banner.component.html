@@ -1,0 +1,9 @@
+<div class="hero-banner" aria-hidden="true" *ngIf="channel">
+  <div class="hero-visual" *ngIf="channel.image && showImage">
+    <img class="hero-image" src="{{ channel.image }}" (error)="onImageError()" />
+  </div>
+  <div class="hero-scrim"></div>
+  <div class="hero-content">
+    <h1 class="hero-title">{{ channel.name }}</h1>
+  </div>
+</div>

@@ -1,0 +1,83 @@
+/* ==========================================================================
+   Hero décoratif « en vedette » (redesign phase 4)
+   Tokens consommés : --radius-card, --font-display (src/styles.css, phase 1).
+   ========================================================================== */
+
+.hero-banner {
+  position: relative;
+  height: 44vh;
+  min-height: 240px;
+  max-height: 460px;
+  margin-bottom: 2rem;
+  border-radius: var(--radius-card);
+  overflow: hidden;
+  background:
+    radial-gradient(120% 160% at 85% 20%, #232326 0%, transparent 55%),
+    linear-gradient(115deg, #1c1c1e 0%, #141416 55%, #0c0c0e 100%);
+  display: flex;
+  align-items: flex-end;
+}
+
+/* Visuel : logo agrandi, calé à droite, en object-fit contain */
+.hero-visual {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  z-index: 0;
+}
+
+.hero-image {
+  height: 88%;
+  max-width: 62%;
+  object-fit: contain;
+  padding: 4% 4% 4% 0;
+  filter: drop-shadow(0 12px 32px rgba(0, 0, 0, 0.6));
+}
+
+/* Dégradé de lisibilité sous le titre (bas + gauche) */
+.hero-scrim {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  background:
+    linear-gradient(to top, rgba(0, 0, 0, 0.75) 0%, transparent 45%),
+    linear-gradient(to right, rgba(0, 0, 0, 0.55) 0%, transparent 55%);
+}
+
+.hero-content {
+  position: relative;
+  z-index: 2;
+  width: 100%;
+  padding: 1.5rem 2rem;
+}
+
+.hero-title {
+  font-family: var(--font-display);
+  font-weight: 800;
+  font-size: 2.2rem;
+  line-height: 1.15;
+  color: var(--text);
+  text-shadow: 0 2px 12px rgba(0, 0, 0, 0.7);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  margin: 0;
+}
+
+/* Fenêtres plus étroites : hero plus compact, titre réduit */
+@media screen and (max-width: 768px) {
+  .hero-banner {
+    height: 34vh;
+    margin-bottom: 1.25rem;
+  }
+
+  .hero-title {
+    font-size: 1.4rem;
+  }
+
+  .hero-image {
+    max-width: 75%;
+  }
+}

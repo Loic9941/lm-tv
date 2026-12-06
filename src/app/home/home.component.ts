@@ -43,6 +43,15 @@ import { Stack } from "../models/stack";
 
 import { BulkActionType } from '../models/bulkActionType';
 
+/** Rangée de l'accueil « browse » (redesign phase 4). */
+interface BrowseRow {
+  key: string;
+  title: string;
+  channels: Channel[];
+  /** ViewMode transmis aux cartes (menu contextuel History / Favorites). */
+  viewMode: ViewMode;
+}
+
 @Component({
   selector: "app-home",
   templateUrl: "./home.component.html",
@@ -101,6 +110,14 @@ export class HomeComponent implements AfterViewInit, OnDestroy {
   showScrollTop = false;
   // Fond opaque de la topbar sticky dès que le contenu passe dessous (phase 3)
   scrolled = false;
+
+  // —— Mode browse « style Netflix » (phase 4) : hero décoratif + rangées ——
+  browseRows: BrowseRow[] = [];
+  heroChannel: Channel | null = null;
+  /** Position du focus clavier dans les rangées (zone Tiles du browse). */
+  browseFocus = { row: 0, col: 0 };
+  /** Nombre maximal de cartes par rangée (limite client pour la perf). */
+  readonly BROWSE_ROW_SIZE = 24;
 
   scrollToTop() {
     window.scrollTo({ top: 0, behavior: "smooth" });
@@ -172,7 +189,10 @@ export class HomeComponent implements AfterViewInit, OnDestroy {
             sessionStorage.setItem("refreshedOnStart", "true");
             this.refreshOnStart().then((_) => _);
           }
-          this.load().then((_) => _);
+          this.load().then(() => {
+            // Onglet Accueil par défaut : charger aussi les rangées du browse
+            this.refreshBrowseIfActive();
+          });
         }
       })
       .catch((e) => {
@@ -194,6 +214,7 @@ export class HomeComponent implements AfterViewInit, OnDestroy {
 
   async reload() {
     await this.load();
+    this.refreshBrowseIfActive();
   }
 
   reset() {
@@ -240,6 +261,7 @@ export class HomeComponent implements AfterViewInit, OnDestroy {
     this.subscriptions.push(
       this.memory.Refresh.subscribe((scroll) => {
         this.load();
+        this.refreshBrowseIfActive();
         if(scroll)
           window.scrollTo({ top: 0, behavior: "instant" });
       }),
@@ -249,6 +271,7 @@ export class HomeComponent implements AfterViewInit, OnDestroy {
         if (!this.filters || !load) return;
         this.filters!.sort = sort;
         await this.load();
+        this.refreshBrowseIfActive();
       }),
     );
   }
@@ -296,6 +319,8 @@ export class HomeComponent implements AfterViewInit, OnDestroy {
 
   async checkScrollEnd() {
     if (this.reachedMax === true || this.loading === true) return;
+    // Pas d'infinite scroll en mode browse (les rangées sont bornées)
+    if (this.isBrowseMode()) return;
     const scrollHeight = document.documentElement.scrollHeight;
     const scrollTop = window.scrollY || document.documentElement.scrollTop;
     const clientHeight = window.innerHeight || document.documentElement.clientHeight;
@@ -308,6 +333,12 @@ export class HomeComponent implements AfterViewInit, OnDestroy {
   async scroll(event: any) {
     this.checkScrollTop();
     await this.checkScrollEnd();
+  }
+
+  // Recalcul de la largeur de fenêtre (colonnes de la grille, nav())
+  @HostListener("window:resize")
+  onResize() {
+    this.currentWindowSize = window.innerWidth;
   }
 
   ngAfterViewInit(): void {
@@ -328,7 +359,15 @@ export class HomeComponent implements AfterViewInit, OnDestroy {
         )
         .subscribe(async (term: string) => {
           this.filters!.query = term;
-          await this.load();
+          // Bascule browse ↔ grille : recherche vide + vue Accueil → rangées
+          // (la vue « tous les canaux » est resynchronisée pour la vedette du
+          // hero), sinon grille de résultats (comportement existant).
+          if (this.isBrowseMode()) {
+            await this.load();
+            await this.loadBrowse();
+          } else {
+            await this.load();
+          }
         }),
     );
 
@@ -437,6 +476,7 @@ export class HomeComponent implements AfterViewInit, OnDestroy {
     if (index == -1) this.filters!.media_types.push(mediaType);
     else this.filters!.media_types.splice(index, 1);
     this.load();
+    this.refreshBrowseIfActive();
   }
 
   filtersVisible() {
@@ -452,6 +492,7 @@ export class HomeComponent implements AfterViewInit, OnDestroy {
     this.clearSearch();
     this.nodeStack.clear();
     await this.load();
+    this.refreshBrowseIfActive();
   }
 
   searchFocused(): boolean {
@@ -488,6 +529,7 @@ export class HomeComponent implements AfterViewInit, OnDestroy {
       if (this.filters?.query) {
         this.clearSearch();
         await this.load();
+        this.refreshBrowseIfActive();
       }
       this.selectFirstChannelDelayed(100);
     } else if (this.nodeStack.hasNodes()) {
@@ -527,17 +569,39 @@ export class HomeComponent implements AfterViewInit, OnDestroy {
 
   async nav(key: string) {
     if (this.searchFocused()) return;
-    let lowSize = this.currentWindowSize < 768;
     if (this.memory.currentContextMenu?.menuOpen || this.memory.ModalRef) {
       return;
     }
+    // Mode browse : navigation par rangées (zone Tiles)
+    if (this.isBrowseMode()) {
+      if (this.focusArea == FocusArea.Tiles) {
+        this.navBrowse(key);
+        return;
+      }
+      if (this.focusArea == FocusArea.ViewMode) {
+        if (key == "ArrowDown" || key == "Tab") {
+          this.changeFocusArea(true);
+          return;
+        }
+        if (key == "ArrowUp" || key == "ShiftTab") {
+          this.changeFocusArea(false);
+          return;
+        }
+        // Gauche/droite : déplacement entre onglets (logique grille ci-dessous)
+      } else {
+        // Zone Filters masquée en browse : on réentre dans une zone voisine
+        this.changeFocusArea(key == "ArrowUp" || key == "ShiftTab" ? false : true);
+        return;
+      }
+    }
     let tmpFocus = 0;
+    const columns = this.gridColumns();
     switch (key) {
       case "ArrowUp":
-        tmpFocus -= 3;
+        tmpFocus -= columns;
         break;
       case "ArrowDown":
-        tmpFocus += 3;
+        tmpFocus += columns;
         break;
       case "ShiftTab":
       case "ArrowLeft":
@@ -549,7 +613,6 @@ export class HomeComponent implements AfterViewInit, OnDestroy {
         break;
     }
     let goOverSize = this.shortFiltersMode() ? 1 : 2;
-    if (lowSize && tmpFocus % 3 == 0 && this.focusArea == FocusArea.Tiles) tmpFocus / 3;
     tmpFocus += this.focus;
     if (tmpFocus < 0) {
       this.changeFocusArea(false);
@@ -581,10 +644,146 @@ export class HomeComponent implements AfterViewInit, OnDestroy {
     return Array.from(this.memory.Sources.values()).findIndex((x) => x.source_type == SourceType.Xtream) != -1;
   }
 
+  // ==========================================================================
+  // Mode browse « style Netflix » (phase 4) : hero + rangées horizontales
+  // ==========================================================================
+
+  /** Onglet Accueil, aucune recherche, aucun node ouvert → hero + rangées. */
+  isBrowseMode(): boolean {
+    return (
+      this.filters?.view_type == ViewMode.All &&
+      !this.filters?.query &&
+      !this.nodeStack.hasNodes()
+    );
+  }
+
+  /** Index plat de la première carte de la rangée `rowIndex` (IDs tile-N). */
+  rowStartIndex(rowIndex: number): number {
+    let offset = 0;
+    for (let i = 0; i < rowIndex; i++) offset += this.browseRows[i].channels.length;
+    return offset;
+  }
+
+  /** Recharge les rangées seulement si le mode browse est affiché. */
+  private refreshBrowseIfActive() {
+    if (this.isBrowseMode()) this.loadBrowse();
+  }
+
+  /**
+   * Charge les données des rangées : deux recherches (Historique + Favoris)
+   * avec les filtres courants, page 1, bornées côté client (BROWSE_ROW_SIZE).
+   * Aucune commande backend nouvelle.
+   */
+  async loadBrowse() {
+    if (!this.filters) return;
+    const base = this.filters;
+    const rowFilters = (viewType: ViewMode): Filters => ({
+      ...base,
+      query: "",
+      group_id: undefined,
+      series_id: undefined,
+      season: undefined,
+      view_type: viewType,
+      page: 1,
+    });
+    try {
+      const [history, favorites] = (await Promise.all([
+        invoke("search", { filters: rowFilters(ViewMode.History) }),
+        invoke("search", { filters: rowFilters(ViewMode.Favorites) }),
+      ])) as Channel[][];
+      const rows: BrowseRow[] = [];
+      if (history.length > 0)
+        rows.push({
+          key: "continue",
+          title: "Continue Watching",
+          channels: history.slice(0, this.BROWSE_ROW_SIZE),
+          viewMode: ViewMode.History,
+        });
+      if (favorites.length > 0)
+        rows.push({
+          key: "favorites",
+          title: "My Favorites",
+          channels: favorites.slice(0, this.BROWSE_ROW_SIZE),
+          viewMode: ViewMode.Favorites,
+        });
+      // TODO: Recommended for You — slot réservé, à activer plus tard en
+      // poussant une troisième entrée dans `rows`.
+      this.browseRows = rows;
+      // Vedette : premier « Continue Watching », sinon premier favori,
+      // sinon premier canal chargé (vue Accueil) ; null → hero masqué.
+      this.heroChannel = rows[0]?.channels[0] ?? this.channels[0] ?? null;
+      this.browseFocus = { row: 0, col: 0 };
+    } catch (e) {
+      this.error.handleError(e);
+    }
+  }
+
+  /** Navigation clavier/télécommande dans les rangées du browse. */
+  navBrowse(key: string) {
+    if (this.browseRows.length === 0) return;
+    let rowDelta = 0;
+    let colDelta = 0;
+    switch (key) {
+      case "ArrowUp":
+        rowDelta = -1;
+        break;
+      case "ArrowDown":
+        rowDelta = 1;
+        break;
+      case "ShiftTab":
+      case "ArrowLeft":
+        colDelta = -1;
+        break;
+      case "Tab":
+      case "ArrowRight":
+        colDelta = 1;
+        break;
+      default:
+        return;
+    }
+    // Haut depuis la première rangée : retour vers la zone ViewMode
+    if (rowDelta === -1 && this.browseFocus.row === 0) {
+      this.changeFocusArea(false);
+      return;
+    }
+    this.browseFocus.row = Math.min(
+      Math.max(this.browseFocus.row + rowDelta, 0),
+      this.browseRows.length - 1,
+    );
+    const row = this.browseRows[this.browseFocus.row];
+    this.browseFocus.col = Math.min(
+      Math.max(this.browseFocus.col + colDelta, 0),
+      row.channels.length - 1,
+    );
+    const flatIndex = this.rowStartIndex(this.browseFocus.row) + this.browseFocus.col;
+    setTimeout(() => {
+      document.getElementById(`${FocusAreaPrefix[FocusArea.Tiles]}${flatIndex}`)?.focus();
+    }, 0);
+  }
+
+  /**
+   * Nombre de colonnes de la grille, aligné sur les classes col-* du template
+   * et les breakpoints Bootstrap (sm 576, md 768, lg 992, xl 1200, xxl 1400).
+   */
+  gridColumns(): number {
+    const width = this.currentWindowSize;
+    if (width >= 1400) return 6;
+    if (width >= 1200) return 5;
+    if (width >= 992) return 4;
+    if (width >= 768) return 3;
+    if (width >= 576) return 2;
+    return 1;
+  }
+
   changeFocusArea(down: boolean) {
     let increment = down ? 1 : -1;
     this.focusArea += increment;
-    if (this.focusArea == FocusArea.Filters && !this.filtersVisible()) this.focusArea += increment;
+    // Sauter la zone Filters si elle est masquée (série en cours, ou mode browse)
+    if (
+      this.focusArea == FocusArea.Filters &&
+      (!this.filtersVisible() || this.isBrowseMode())
+    )
+      this.focusArea += increment;
     if (this.focusArea < 0) this.focusArea = 0;
     this.applyFocusArea(down);
   }
@@ -597,6 +796,8 @@ export class HomeComponent implements AfterViewInit, OnDestroy {
           ? 1
           : 2
         : 4;
+    // Entrée dans la zone tuiles par le haut : repartir du début des rangées
+    if (down && this.focusArea == FocusArea.Tiles) this.browseFocus = { row: 0, col: 0 };
     let id = FocusAreaPrefix[this.focusArea] + this.focus;
     document.getElementById(id)?.focus();
   }
@@ -649,6 +850,7 @@ export class HomeComponent implements AfterViewInit, OnDestroy {
     try {
       await invoke("bulk_update", { filters: this.filters, action: action });
       await this.load();
+      this.refreshBrowseIfActive();
       this.toast.success(`Successfully executed bulk update: ${actionName}`);
     } catch (e) {
       this.error.handleError(e);

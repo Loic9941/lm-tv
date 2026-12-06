@@ -72,8 +72,9 @@
     </div>
   </header>
   <div class="container-lg content-area">
-    <!-- Chips filtres (remplacent les switches rectangulaires) -->
-    <div class="filter-chips" *ngIf="filtersVisible()" @fadeInOut>
+    <!-- Chips filtres (remplacent les switches rectangulaires) — masquées en
+         mode browse : la navigation clavier passe alors de ViewMode aux tuiles -->
+    <div class="filter-chips" *ngIf="filtersVisible() && !isBrowseMode()" @fadeInOut>
       <label class="filter-chip">
         <input [(ngModel)]="chkLiveStream" (ngModelChange)="updateMediaTypes(mediaTypeEnum.livestream)"
           class="filter-chip-input" id="filter-0" type="checkbox" />
@@ -104,14 +105,25 @@
         {{ this.nodeStack.get()?.toString() }}
       </h4>
     </div>
-    <div class="row gy-3" [@fade]="channelsVisible ? 'visible' : 'hidden'">
+    <!-- Mode browse (phase 4) : hero décoratif + rangées horizontales.
+         Bascule automatique en grille dès qu'une recherche est saisie. -->
+    <div class="browse-area" *ngIf="isBrowseMode()">
+      <app-hero-banner [channel]="heroChannel"></app-hero-banner>
+      <app-channel-row *ngFor="let row of browseRows; let r = index" [title]="row.title"
+        [channels]="row.channels" [viewMode]="row.viewMode" [startIndex]="rowStartIndex(r)"></app-channel-row>
+    </div>
+
+    <!-- Mode grille (autres onglets, ou recherche saisie) : colonnes alignées
+         sur gridColumns() (nav()) et les breakpoints Bootstrap -->
+    <div class="row gy-3" *ngIf="!isBrowseMode()" [@fade]="channelsVisible ? 'visible' : 'hidden'">
       <app-channel-tile [attr.id]="i == 0 ? 'first' : null" *ngFor="let channel of channels; let i = index"
-        class="col-lg-4 col-md-4" [id]="i" [channel]="channel" [viewMode]="viewType"></app-channel-tile>
+        class="col-1 col-sm-2 col-md-3 col-lg-4 col-xl-5 col-xxl-6" [id]="i" [channel]="channel"
+        [viewMode]="viewType"></app-channel-tile>
     </div>
   </div>
 
-  <button [@fade]="channelsVisible ? 'visible' : 'hidden'" *ngIf="reachedMax === false" (click)="loadMore()"
-    class="btn btn-outline-primary mx-auto d-block mt-3">
+  <button [@fade]="channelsVisible ? 'visible' : 'hidden'" *ngIf="reachedMax === false && !isBrowseMode()"
+    (click)="loadMore()" class="btn btn-outline-primary mx-auto d-block mt-3">
     Load More
   </button>
 </div>
