@@ -1,75 +1,130 @@
+/* ==========================================================================
+   Carte média 16:9 « style Netflix » (phase 2 du redesign)
+   Tokens consommés : --radius-card, --shadow-card, --focus-ring, --accent,
+   --text-muted, --font-body (définis dans src/styles.css, phase 1).
+   ========================================================================== */
+
 .channel {
-  border-radius: 0.25rem;
-  height: 4.5em;
+  position: relative;
+  aspect-ratio: 16 / 9;
   width: 100%;
-  background: #343a40;
-  overflow-y: hidden;
-  overflow-x: hidden;
+  border-radius: var(--radius-card);
+  overflow: hidden;
+  background: linear-gradient(180deg, #1c1c1e 0%, #101012 100%);
   user-select: none;
-  transition: width 0.5s ease-out;
+  cursor: pointer;
+  transition: transform 0.2s ease, box-shadow 0.2s ease;
 }
 
-.channel-title-container {
-  margin-left: 10px;
-  margin-right: 10px;
-  flex: 1;
-  overflow: hidden;
+/* Image protagoniste : le logo respire grâce au padding interne */
+.channel-image {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  padding: 12%;
+  position: relative;
+  z-index: 1;
+}
+
+/* Fallback discret (pas d'image ou erreur de chargement) sur le même dégradé */
+.channel-placeholder {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--text-muted);
+  opacity: 0.4;
+  z-index: 0;
+}
+
+.channel-placeholder svg {
+  width: 30%;
+  height: auto;
+}
+
+/* Overlay bas : titre + source lisibles sur le dégradé */
+.channel-overlay {
+  position: absolute;
+  inset-inline: 0;
+  bottom: 0;
+  padding: 16px 10px 8px;
+  background: linear-gradient(transparent, rgba(0, 0, 0, 0.85));
+  z-index: 2;
 }
 
 .channel-title {
-  font-size: 0.9rem;
-  text-overflow: ellipsis;
-  overflow: hidden;
+  font-family: var(--font-body);
+  font-weight: 600;
+  font-size: 0.95rem;
+  line-height: 1.2;
+  color: var(--text);
   white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .channel-source {
   font-size: 0.75rem;
-  color: #adb5bd;
-  text-overflow: ellipsis;
-  overflow: hidden;
+  line-height: 1.2;
+  color: var(--text-muted);
   white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
-.channel-image {
-  max-width: 100%;
-  max-height: 100%;
-  object-fit: contain;
-}
-
-.image-container {
-  height: 100%;
-  width: 50px;
-  min-width: 50px;
+/* Badges haut-droite : favori (étoile) et archive */
+.channel-badges {
+  position: absolute;
+  top: 6px;
+  right: 6px;
   display: flex;
   align-items: center;
-  justify-content: center;
+  gap: 4px;
+  z-index: 2;
+  filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.7));
 }
 
+.archive-icon {
+  width: 1.1rem;
+  height: 1.1rem;
+  color: #ffffff;
+}
+
+.favorite-icon {
+  width: 1.1rem;
+  height: 1.1rem;
+  color: #ffc107;
+}
+
+/* ==========================================================================
+   Interactions
+   ========================================================================== */
+
+/* Survol : zoom type Netflix + élévation */
 .channel:hover {
-  background: #007bff;
-  cursor: pointer;
+  transform: scale(1.08);
+  z-index: 2;
+  box-shadow: var(--shadow-card);
 }
 
-.faded {
-  opacity: 0.5;
-}
-
+/* Focus clavier / télécommande : anneau blanc (look Netflix TV) */
 .channel:focus {
-  outline: none;
-  box-shadow: 0 0 0 0.25rem rgba(13, 109, 253, 0.7);
+  outline: 3px solid var(--focus-ring);
+  outline-offset: -3px;
 }
 
+/* Lecture en cours : pulse conservé + liseré accent */
 .playing {
-  background: #0048ff;
   animation-name: pulse;
   animation-timing-function: ease-in-out;
   animation-iteration-count: infinite;
   animation-duration: 2s;
+  box-shadow: inset 0 0 0 2px var(--accent);
 }
 
 .playing:hover {
-  background: red;
+  box-shadow: var(--shadow-card), inset 0 0 0 2px var(--accent);
 }
 
 @keyframes pulse {
@@ -86,17 +141,11 @@
   }
 }
 
+/* États existants conservés */
+.faded {
+  opacity: 0.5;
+}
+
 .disabled {
   opacity: 25%;
-}
-
-.archive-icon {
-  width: 1.25rem;
-  height: 1.25rem;
-}
-
-.favorite-icon {
-  width: 1.25rem;
-  height: 1.25rem;
-  color: #ffc107;
 }
