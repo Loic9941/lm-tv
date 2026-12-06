@@ -127,6 +127,20 @@
   <div class="row mt-3 align-items-center">
     <div class="col-4">
       <span [ngbTooltip]="
+          'Free API key from https://www.themoviedb.org/ (Settings → API). Used only to fetch movie metadata (synopsis, cast, posters) for your sources. Leave empty to disable TMDB metadata.'
+        ">TMDB API key</span>
+    </div>
+    <div class="col d-inline-flex align-items-center">
+      <input #tmdbApiKey class="form-control me-3" style="max-width: 25rem" type="text"
+        autocomplete="off" spellcheck="false" [(ngModel)]="settings.tmdb_api_key"
+        placeholder="Leave empty to disable TMDB" />
+      <button class="btn btn-secondary btn-sm text-nowrap" (click)="openTmdbWebsite()">Get a key</button>
+    </div>
+  </div>
+
+  <div class="row mt-3 align-items-center">
+    <div class="col-4">
+      <span [ngbTooltip]="
           'Applies modern hardware settings for mpv. Concretely adds --vo=gpu-next --gpu-api=vulkan to the mpv config.'
         ">Use modern hardware player optimizations (HDR, gpu playback, etc)</span>
     </div>

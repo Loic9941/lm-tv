@@ -31,6 +31,7 @@ import { NodeType, fromMediaType } from "../models/nodeType";
 
 import { ViewMode } from "../models/viewMode";
 import { writeText } from "@tauri-apps/plugin-clipboard-manager";
+import { Router } from "@angular/router";
 
 @Component({
   selector: "app-channel-tile",
@@ -46,6 +47,7 @@ export class ChannelTileComponent implements OnDestroy, AfterViewInit {
     private el: ElementRef,
     private renderer: Renderer2,
     private download: DownloadService,
+    private router: Router,
   ) { }
   @Input() channel?: Channel;
   @Input() id!: number;
@@ -78,7 +80,7 @@ export class ChannelTileComponent implements OnDestroy, AfterViewInit {
     this.renderer.setStyle(element, "background", background);
   }
 
-  async click(record = false) {
+  async play(record = false) {
     if (this.starting === true) {
       try {
         await invoke("cancel_play", { sourceId: this.channel?.source_id, channelId: this.channel?.id });
@@ -87,6 +89,35 @@ export class ChannelTileComponent implements OnDestroy, AfterViewInit {
       }
       return;
     }
+    let file = undefined;
+    if (record && (this.memory.IsContainer || this.memory.AlwaysAskSave)) {
+      file = await save({
+        canCreateDirectories: true,
+        title: "Select where to save recording",
+        defaultPath: `${sanitizeFileName(this.channel?.name!)}_${getDateFormatted()}${RECORD_EXTENSION}`,
+      });
+      if (!file) return;
+    }
+    this.starting = true;
+    this.memory.SetFocus.next(this.id);
+    try {
+      await invoke("play", { channel: this.channel, record: record, recordPath: file });
+    } catch (e) {
+      this.error.handleError(e);
+    }
+    invoke("add_last_watched", { id: this.channel?.id }).catch((e) => {
+      console.error(e);
+      this.error.handleError(e);
+    });
+    this.starting = false;
+  }
+
+  /** Ouvre la page de détail d'un film (`/movie/:id`). */
+  openDetails() {
+    this.router.navigate(["/movie", this.channel!.id]);
+  }
+
+  async click(record = false) {
     if (
       this.channel?.media_type == MediaType.serie ||
       this.channel?.media_type == MediaType.group ||
@@ -115,27 +146,13 @@ export class ChannelTileComponent implements OnDestroy, AfterViewInit {
       });
       return;
     }
-    let file = undefined;
-    if (record && (this.memory.IsContainer || this.memory.AlwaysAskSave)) {
-      file = await save({
-        canCreateDirectories: true,
-        title: "Select where to save recording",
-        defaultPath: `${sanitizeFileName(this.channel?.name!)}_${getDateFormatted()}${RECORD_EXTENSION}`,
-      });
-      if (!file) return;
+    // Vrai film (pas un épisode Xtream, qui porte series_id/episode_num) :
+    // ouverture de la page de détail au lieu de lancer la lecture directement.
+    if (!record && this.isMovie() && !this.channel?.series_id && !this.channel?.episode_num) {
+      this.openDetails();
+      return;
     }
-    this.starting = true;
-    this.memory.SetFocus.next(this.id);
-    try {
-      await invoke("play", { channel: this.channel, record: record, recordPath: file });
-    } catch (e) {
-      this.error.handleError(e);
-    }
-    invoke("add_last_watched", { id: this.channel?.id }).catch((e) => {
-      console.error(e);
-      this.error.handleError(e);
-    });
-    this.starting = false;
+    await this.play(record);
   }
 
   onRightClick(event: MouseEvent) {
@@ -212,7 +229,7 @@ export class ChannelTileComponent implements OnDestroy, AfterViewInit {
   }
 
   async record() {
-    await this.click(true);
+    await this.play(true);
   }
 
   isMovie() {
@@ -233,11 +250,6 @@ export class ChannelTileComponent implements OnDestroy, AfterViewInit {
       !this.isCustom() &&
       this.memory.XtreamSourceIds.has(this.channel.source_id!)
     );
-  }
-
-  getSourceName(): string {
-    if (!this.channel?.source_id) return "";
-    return this.memory.Sources.get(this.channel.source_id)?.name || "";
   }
 
   async showEPGModal() {

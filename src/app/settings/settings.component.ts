@@ -10,6 +10,7 @@ import { ViewMode } from "../models/viewMode";
 import { NgbModal } from "@ng-bootstrap/ng-bootstrap";
 import { ConfirmDeleteModalComponent } from "../confirm-delete-modal/confirm-delete-modal.component";
 import { SORT_TYPES, SortType, getSortTypeText } from "../models/sortType";
+import { open as openShell } from "@tauri-apps/plugin-shell";
 
 @Component({
   selector: "app-settings",
@@ -35,6 +36,7 @@ export class SettingsComponent {
   expiries: Record<number, number> = {};
   sortTypes = SORT_TYPES;
   @ViewChild("mpvParams") mpvParams!: ElementRef;
+  @ViewChild("tmdbApiKey") tmdbApiKey!: ElementRef;
 
   constructor(
     private router: Router,
@@ -126,6 +128,19 @@ export class SettingsComponent {
         }),
     );
     this.subscriptions.push(
+      fromEvent(this.tmdbApiKey.nativeElement, "keyup")
+        .pipe(
+          map((event: any) => {
+            return event.target.value;
+          }),
+          debounceTime(500),
+          distinctUntilChanged(),
+        )
+        .subscribe(async () => {
+          await this.updateSettings();
+        }),
+    );
+    this.subscriptions.push(
       this.memory.RefreshSources.subscribe((_) => {
         this.getSources();
       }),
@@ -153,7 +168,12 @@ export class SettingsComponent {
     this.settings.mpv_params = this.settings.mpv_params?.trim();
     if (this.settings.mpv_params == "")
       this.settings.mpv_params = undefined;
+    this.settings.tmdb_api_key = this.settings.tmdb_api_key?.trim();
     await invoke("update_settings", { settings: this.settings });
+  }
+
+  async openTmdbWebsite() {
+    await openShell("https://www.themoviedb.org/");
   }
 
   async selectFolder() {

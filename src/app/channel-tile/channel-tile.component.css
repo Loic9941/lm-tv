@@ -16,12 +16,14 @@
   transition: transform 0.2s ease, box-shadow 0.2s ease;
 }
 
-/* Image protagoniste : le logo respire grâce au padding interne */
+/* Image protagoniste : remplissage complet de la carte (crop si besoin),
+   rendu uniforme quelle que soit la dimension source de l'image */
 .channel-image {
+  display: block;
   width: 100%;
   height: 100%;
-  object-fit: contain;
-  padding: 12%;
+  object-fit: cover;
+  object-position: center;
   position: relative;
   z-index: 1;
 }
@@ -43,13 +45,18 @@
   height: auto;
 }
 
-/* Overlay bas : titre + source lisibles sur le dégradé */
+/* Overlay bas : titre lisible sur un dégradé sombre prononcé,
+   quelle que soit la luminosité de l'affiche sous-jacente */
 .channel-overlay {
   position: absolute;
   inset-inline: 0;
   bottom: 0;
-  padding: 16px 10px 8px;
-  background: linear-gradient(transparent, rgba(0, 0, 0, 0.85));
+  padding: 28px 10px 8px;
+  background: linear-gradient(to top,
+      rgba(0, 0, 0, 0.92) 0%,
+      rgba(0, 0, 0, 0.75) 45%,
+      rgba(0, 0, 0, 0.35) 75%,
+      transparent 100%);
   z-index: 2;
 }
 
@@ -59,15 +66,7 @@
   font-size: 0.95rem;
   line-height: 1.2;
   color: var(--text);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.channel-source {
-  font-size: 0.75rem;
-  line-height: 1.2;
-  color: var(--text-muted);
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.8);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;

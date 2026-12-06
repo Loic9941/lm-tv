@@ -71,7 +71,7 @@
       </svg>
     </div>
   </header>
-  <div class="container-lg content-area">
+  <div class="content-area">
     <!-- Chips filtres (remplacent les switches rectangulaires) — masquées en
          mode browse : la navigation clavier passe alors de ViewMode aux tuiles -->
     <div class="filter-chips" *ngIf="filtersVisible() && !isBrowseMode()" @fadeInOut>
@@ -113,9 +113,9 @@
         [channels]="row.channels" [viewMode]="row.viewMode" [startIndex]="rowStartIndex(r)"></app-channel-row>
     </div>
 
-    <!-- Mode grille (autres onglets, ou recherche saisie) : colonnes alignées
-         sur gridColumns() (nav()) via .channels-grid (CSS scopé ci-dessus) -->
-    <div class="channels-grid" *ngIf="!isBrowseMode()" [@fade]="channelsVisible ? 'visible' : 'hidden'">
+    <!-- Mode grille (autres onglets, ou recherche saisie) : colonnes automatiques
+          (auto-fill) mesurées par gridColumns() (nav clavier) via #channelsGrid -->
+    <div class="channels-grid" #channelsGrid *ngIf="!isBrowseMode()" [@fade]="channelsVisible ? 'visible' : 'hidden'">
       <app-channel-tile [attr.id]="i == 0 ? 'first' : null" *ngFor="let channel of channels; let i = index"
         [id]="i" [channel]="channel" [viewMode]="viewType"></app-channel-tile>
     </div>

@@ -12,4 +12,8 @@ export class Channel {
   stream_id?: number;
   tv_archive?: boolean;
   hidden?: boolean;
+  /** Non-null pour les épisodes de séries Xtream (stockés comme movies). */
+  series_id?: number;
+  season_id?: number;
+  episode_num?: number;
 }

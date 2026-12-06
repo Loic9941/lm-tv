@@ -1,0 +1,138 @@
+<!-- Page de détail d'un film (movie details phase 2).
+     Tokens consommés : --bg, --text, --text-muted, --accent, --focus-ring,
+     --font-display / --font-body (src/styles.css, redesign phase 1). -->
+
+<div class="details-page" *ngIf="!channelError">
+  <!-- ======================================================================
+       Hero : backdrop (ou image du canal) en fond + dégradé de lisibilité
+       ====================================================================== -->
+  <div class="details-hero">
+    <div class="hero-backdrop" *ngIf="(backdropUrl || channel?.image) && showBackdrop">
+      <img class="backdrop-image" [src]="backdropUrl || channel?.image" (error)="onBackdropError()"
+        alt="" aria-hidden="true" />
+    </div>
+    <div class="hero-scrim"></div>
+
+    <div class="hero-inner">
+      <!-- Affiche à gauche (poster TMDB, sinon image du canal) -->
+      <div class="poster" *ngIf="posterUrl && showPoster">
+        <img class="poster-image" [src]="posterUrl" (error)="onPosterError()" alt="" />
+      </div>
+      <div class="poster poster-fallback" *ngIf="!posterUrl || !showPoster">
+        <svg fill="currentColor" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+          <title>movie</title>
+          <path
+            d="M18,4L20,8H17L15,4H13L15,8H12L10,4H8L10,8H7L5,4H4A2,2 0 0,0 2,6V18A2,2 0 0,0 4,20H20A2,2 0 0,0 22,18V4H18Z" />
+        </svg>
+      </div>
+
+      <!-- Bloc titre / méta / actions -->
+      <div class="hero-info">
+        <h1 class="movie-title">{{ title }}</h1>
+        <div class="movie-original-title" *ngIf="metadata?.original_title && metadata?.original_title != metadata?.title">
+          {{ metadata?.original_title }}
+        </div>
+
+        <div class="movie-meta">
+          <span class="meta-item" *ngIf="metadata?.year">{{ metadata?.year }}</span>
+          <span class="meta-rating" *ngIf="ratingText">
+            <svg fill="currentColor" viewBox="0 0 24 24" class="meta-icon">
+              <title>star</title>
+              <path
+                d="M12,17.27L18.18,21L16.54,13.97L22,9.24L14.81,8.62L12,2L9.19,8.62L2,9.24L7.45,13.97L5.82,21L12,17.27Z" />
+            </svg>
+            {{ ratingText }}<span class="meta-denominator">/10</span>
+          </span>
+          <span class="meta-item" *ngIf="runtimeText">{{ runtimeText }}</span>
+        </div>
+
+        <div class="genre-chips" *ngIf="metadata?.genres?.length">
+          <span class="genre-chip" *ngFor="let genre of metadata?.genres">{{ genre }}</span>
+        </div>
+
+        <!-- Actions : Lecture (primaire), Favori, Rafraîchir -->
+        <div class="movie-actions">
+          <button id="playButton" #playButton class="btn btn-primary btn-lg play-button" (click)="play()" autofocus>
+            <svg fill="currentColor" viewBox="0 0 24 24" class="action-icon">
+              <title>play</title>
+              <path d="M8,5.14V19.14L19,12.14L8,5.14Z" />
+            </svg>
+            <span>Play</span>
+          </button>
+          <button class="btn btn-outline-secondary action-button" (click)="favorite()"
+            [ngbTooltip]="channel?.favorite ? 'Remove from favorites' : 'Add to favorites'">
+            <svg fill="currentColor" viewBox="0 0 24 24" class="action-icon favorite-icon"
+              [class.is-favorite]="channel?.favorite">
+              <title>star</title>
+              <path
+                d="M12,17.27L18.18,21L16.54,13.97L22,9.24L14.81,8.62L12,2L9.19,8.62L2,9.24L7.45,13.97L5.82,21L12,17.27Z" />
+            </svg>
+            <span>{{ channel?.favorite ? "Unfavorite" : "Favorite" }}</span>
+          </button>
+          <button class="btn btn-outline-secondary action-button" (click)="refreshMetadata()"
+            [disabled]="loading" ngbTooltip="Fetch metadata again, bypassing the cache">
+            <svg fill="currentColor" viewBox="0 0 24 24" class="action-icon" [class.spinning]="loading">
+              <title>refresh</title>
+              <path
+                d="M17.65,6.35C16.2,4.9 14.21,4 12,4A8,8 0 0,0 4,12A8,8 0 0,0 12,20C15.73,20 18.84,17.45 19.73,14H17.65C16.83,16.33 14.61,18 12,18A6,6 0 0,1 6,12A6,6 0 0,1 12,6C13.66,6 15.14,6.69 16.22,7.78L13,11H20V4L17.65,6.35Z" />
+            </svg>
+            <span>Refresh</span>
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ======================================================================
+       Corps : synopsis, réalisateur, casting
+       ====================================================================== -->
+  <div class="details-body">
+    <!-- Pas de métadonnées (pas de clé TMDB / titre inconnu) : bloc discret,
+         le titre reste affiché et la lecture est toujours possible -->
+    <div class="no-metadata" *ngIf="metadataError">
+      <svg fill="currentColor" viewBox="0 0 24 24" class="no-metadata-icon">
+        <title>information</title>
+        <path
+          d="M13,9H11V7H13M13,17H11V11H13M12,2A10,10 0 0,0 2,12A10,10 0 0,0 12,22A10,10 0 0,0 22,12A10,10 0 0,0 12,2Z" />
+      </svg>
+      <span>No metadata found for this movie</span>
+    </div>
+
+    <section class="details-section" *ngIf="metadata?.overview">
+      <h2 class="section-title">Synopsis</h2>
+      <p class="overview-text">{{ metadata?.overview }}</p>
+      <div class="director" *ngIf="metadata?.director">
+        <span class="director-label">Director</span>
+        <span class="director-name">{{ metadata?.director }}</span>
+      </div>
+    </section>
+
+    <section class="details-section" *ngIf="metadata?.cast?.length">
+      <h2 class="section-title">Cast</h2>
+      <div class="cast-row">
+        <div class="cast-member" *ngFor="let member of metadata?.cast">
+          <div class="cast-photo" *ngIf="member.profile_url; else castInitials">
+            <img [src]="member.profile_url" (error)="member.profile_url = undefined" alt="{{ member.name }}" />
+          </div>
+          <ng-template #castInitials>
+            <div class="cast-photo cast-photo-fallback">{{ initials(member.name ?? "") }}</div>
+          </ng-template>
+          <div class="cast-name">{{ member.name }}</div>
+          <div class="cast-character" *ngIf="member.character">{{ member.character }}</div>
+        </div>
+      </div>
+    </section>
+  </div>
+</div>
+
+<!-- Canal introuvable : erreur + retour -->
+<div class="details-page details-error" *ngIf="channelError">
+  <svg fill="currentColor" viewBox="0 0 24 24" class="error-icon">
+    <title>alert</title>
+    <path
+      d="M13,13H11V7H13M13,17H11V15H13M12,2A10,10 0 0,0 2,12A10,10 0 0,0 12,22A10,10 0 0,0 22,12A10,10 0 0,0 12,2Z" />
+  </svg>
+  <h1 class="error-title">Movie unavailable</h1>
+  <p class="error-text">{{ channelError }}</p>
+  <button class="btn btn-primary" (click)="goBack()">Back to home</button>
+</div>

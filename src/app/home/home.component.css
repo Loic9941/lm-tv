@@ -215,30 +215,30 @@
   outline-offset: 2px;
 }
 
+/* Zone de contenu pleine largeur : plus de conteneur à largeur fixe
+   (l'ancien .container-lg Bootstrap plafonnait à 1320px et centrait la
+   grille, laissant de grandes marges noires). Seul un padding latéral
+   constant détache les cartes des bords de la fenêtre. */
 .content-area {
-  padding-top: 1rem;
+  padding: 1rem 20px 0;
 }
 
 /* ==========================================================================
-   Grille (mode recherche / autres onglets) : le nombre de colonnes suit
-   gridColumns() de home.component.ts (nav clavier ±colonnes). Les classes
-   col-* de Bootstrap ne permettaient pas 5 colonnes (grille 12) et ne
-   correspondaient pas à gridColumns() ; on utilise une grille CSS avec les
-   breakpoints Bootstrap (sm 576, md 768, lg 992, xl 1200, xxl 1400).
+   Grille (mode recherche / autres onglets) : repeat(auto-fill, minmax(...))
+   → le nombre de colonnes suit la largeur réellement disponible (plus de
+   colonnes sur écran large, moins en narrowing), les cartes gardent leur
+   ratio 16:9 (.channel) et aucune scrollbar horizontale n'apparaît
+   (min(100%, ...) protège les fenêtres plus étroites que la carte min).
+   Attention : GRID_MIN_CARD_WIDTH_PX dans home.component.ts doit rester
+   aligné avec la valeur 220px ci-dessous (gridColumns() mesure la grille
+   pour la navigation clavier ±colonnes).
    ========================================================================== */
 
 .channels-grid {
-  --grid-cols: 1;
   display: grid;
-  grid-template-columns: repeat(var(--grid-cols), minmax(0, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 220px), 1fr));
   gap: 1rem;
 }
-
-@media screen and (min-width: 576px) { .channels-grid { --grid-cols: 2; } }
-@media screen and (min-width: 768px) { .channels-grid { --grid-cols: 3; } }
-@media screen and (min-width: 992px) { .channels-grid { --grid-cols: 4; } }
-@media screen and (min-width: 1200px) { .channels-grid { --grid-cols: 5; } }
-@media screen and (min-width: 1400px) { .channels-grid { --grid-cols: 6; } }
 
 /* ==========================================================================
    Mode browse « style Netflix » (phase 4) : hero + rangées

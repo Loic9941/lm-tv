@@ -1,0 +1,385 @@
+/* ==========================================================================
+   Page de détail d'un film (movie details phase 2)
+   Tokens consommés : --bg, --text, --text-muted, --accent, --focus-ring,
+   --radius-card, --font-display / --font-body (src/styles.css).
+   ========================================================================== */
+
+.details-page {
+  min-height: 100vh;
+  background: var(--bg);
+  color: var(--text);
+}
+
+/* ==========================================================================
+   Hero : backdrop + affiche + infos
+   ========================================================================== */
+
+.details-hero {
+  position: relative;
+  overflow: hidden;
+  background: linear-gradient(180deg, #1c1c1e 0%, #101012 100%);
+}
+
+.hero-backdrop {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+}
+
+.backdrop-image {
+  width: 100%;
+  height: 100%;
+  /* Le backdrop peut avoir n'importe quel ratio : remplissage complet,
+     l'expoison aux bords est atténuée par le scrim ci-dessous */
+  object-fit: cover;
+  object-position: center top;
+  opacity: 0.55;
+}
+
+.hero-scrim {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  background:
+    linear-gradient(to top, var(--bg) 0%, rgba(20, 20, 20, 0.6) 35%, transparent 70%),
+    linear-gradient(to right, rgba(0, 0, 0, 0.6) 0%, transparent 60%);
+}
+
+.hero-inner {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  align-items: flex-end;
+  gap: 2rem;
+  padding: 3rem 3rem 2rem;
+  max-width: 1200px;
+  margin: 0 auto;
+  min-height: 52vh;
+}
+
+/* Affiche (ratio 2:3 type TMDB) */
+.poster {
+  flex: 0 0 auto;
+  width: 240px;
+  aspect-ratio: 2 / 3;
+  border-radius: var(--radius-card);
+  overflow: hidden;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.6);
+  background: linear-gradient(180deg, #232326 0%, #131315 100%);
+}
+
+.poster-image {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  display: block;
+}
+
+.poster-fallback {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--text-muted);
+  opacity: 0.4;
+}
+
+.poster-fallback svg {
+  width: 40%;
+  height: auto;
+}
+
+.hero-info {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding-bottom: 0.5rem;
+}
+
+.movie-title {
+  font-family: var(--font-display);
+  font-weight: 800;
+  font-size: 2.4rem;
+  line-height: 1.1;
+  margin: 0 0 0.25rem;
+  text-shadow: 0 2px 12px rgba(0, 0, 0, 0.7);
+}
+
+.movie-original-title {
+  color: var(--text-muted);
+  font-size: 1rem;
+  margin-bottom: 0.75rem;
+}
+
+/* Méta : année, note, durée */
+.movie-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 1rem;
+  margin-bottom: 0.75rem;
+  font-size: 1rem;
+  color: var(--text);
+}
+
+.meta-item {
+  color: var(--text-muted);
+}
+
+.meta-rating {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  color: var(--favorite, #ffc107);
+  font-weight: 600;
+}
+
+.meta-icon {
+  width: 1rem;
+  height: 1rem;
+}
+
+.meta-denominator {
+  color: var(--text-muted);
+  font-weight: 400;
+}
+
+/* Genres en pills */
+.genre-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  margin-bottom: 1.25rem;
+}
+
+.genre-chip {
+  padding: 0.2rem 0.75rem;
+  border: 1px solid var(--border-strong, #4a4a4a);
+  border-radius: var(--radius-pill, 999px);
+  font-size: 0.8rem;
+  color: var(--text-muted);
+}
+
+/* Actions */
+.movie-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.75rem;
+}
+
+.play-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  font-weight: 700;
+  padding: 0.6rem 1.75rem;
+}
+
+.play-button:focus,
+.action-button:focus {
+  outline: 3px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.action-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  color: var(--text);
+  border-color: var(--border-strong, #4a4a4a);
+}
+
+.action-button:hover {
+  color: var(--text);
+  background: var(--surface-hover, #2f2f2f);
+}
+
+.action-icon {
+  width: 1.15rem;
+  height: 1.15rem;
+}
+
+.favorite-icon.is-favorite {
+  color: #ffc107;
+}
+
+/* Rotation de l'icône refresh pendant le rechargement */
+.spinning {
+  animation: spin 1s linear infinite;
+}
+
+@keyframes spin {
+  from {
+    transform: rotate(0deg);
+  }
+
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+/* ==========================================================================
+   Corps : synopsis, casting
+   ========================================================================== */
+
+.details-body {
+  max-width: 1200px;
+  margin: 0 auto;
+  padding: 1.5rem 3rem 4rem;
+}
+
+.details-section {
+  margin-bottom: 2.5rem;
+}
+
+.section-title {
+  font-family: var(--font-display);
+  font-weight: 700;
+  font-size: 1.3rem;
+  margin-bottom: 0.75rem;
+}
+
+.overview-text {
+  color: var(--text);
+  line-height: 1.6;
+  max-width: 70ch;
+  margin-bottom: 0.75rem;
+}
+
+.director {
+  display: flex;
+  gap: 0.5rem;
+  font-size: 0.95rem;
+}
+
+.director-label {
+  color: var(--text-muted);
+}
+
+/* Bloc « pas de métadonnées » */
+.no-metadata {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  color: var(--text-muted);
+  background: var(--bg-elevated, #181818);
+  border: 1px solid var(--border, #3a3a3a);
+  border-radius: var(--radius-card);
+  padding: 0.75rem 1rem;
+  margin-bottom: 2rem;
+  max-width: fit-content;
+}
+
+.no-metadata-icon {
+  width: 1.2rem;
+  height: 1.2rem;
+  flex: 0 0 auto;
+}
+
+/* Casting : rangée horizontale de membres */
+.cast-row {
+  display: flex;
+  gap: 1.25rem;
+  overflow-x: auto;
+  padding-bottom: 0.5rem;
+}
+
+.cast-member {
+  flex: 0 0 auto;
+  width: 110px;
+  text-align: center;
+}
+
+.cast-photo {
+  width: 90px;
+  height: 90px;
+  margin: 0 auto 0.5rem;
+  border-radius: 50%;
+  overflow: hidden;
+  background: var(--surface, #202124);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.cast-photo img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.cast-photo-fallback {
+  font-family: var(--font-display);
+  font-weight: 700;
+  font-size: 1.5rem;
+  color: var(--text-muted);
+}
+
+.cast-name {
+  font-size: 0.85rem;
+  font-weight: 600;
+  line-height: 1.2;
+}
+
+.cast-character {
+  font-size: 0.75rem;
+  color: var(--text-muted);
+  line-height: 1.2;
+}
+
+/* ==========================================================================
+   État erreur (canal introuvable)
+   ========================================================================== */
+
+.details-error {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 1rem;
+  min-height: 100vh;
+  text-align: center;
+  padding: 2rem;
+}
+
+.error-icon {
+  width: 4rem;
+  height: 4rem;
+  color: var(--text-muted);
+  opacity: 0.6;
+}
+
+.error-title {
+  font-family: var(--font-display);
+  font-weight: 700;
+  margin: 0;
+}
+
+.error-text {
+  color: var(--text-muted);
+  margin: 0;
+}
+
+/* ==========================================================================
+   Responsive
+   ========================================================================== */
+
+@media screen and (max-width: 768px) {
+  .hero-inner {
+    flex-direction: column;
+    align-items: flex-start;
+    padding: 2rem 1.25rem 1.5rem;
+    min-height: 0;
+  }
+
+  .poster {
+    width: 160px;
+  }
+
+  .movie-title {
+    font-size: 1.6rem;
+  }
+
+  .details-body {
+    padding: 1rem 1.25rem 3rem;
+  }
+}

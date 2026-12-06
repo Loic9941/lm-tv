@@ -52,6 +52,11 @@ interface BrowseRow {
   viewMode: ViewMode;
 }
 
+/** Largeur minimale d'une carte de la grille — DOIT rester alignée avec le
+ *  minmax(…, 220px) de .channels-grid (home.component.css) pour que
+ *  gridColumns() corresponde au nombre de colonnes réellement rendu. */
+const GRID_MIN_CARD_WIDTH_PX = 220;
+
 @Component({
   selector: "app-home",
   templateUrl: "./home.component.html",
@@ -91,6 +96,8 @@ export class HomeComponent implements AfterViewInit, OnDestroy {
   bulkActionType = BulkActionType;
   readonly mediaTypeEnum = MediaType;
   @ViewChild("search") search!: ElementRef;
+  /** Grille des tuiles (#channelsGrid) : mesurée par gridColumns(). */
+  @ViewChild("channelsGrid", { static: false }) channelsGrid?: ElementRef<HTMLElement>;
   shortcuts: ShortcutInput[] = [];
   focus: number = 0;
   focusArea = FocusArea.Tiles;
@@ -762,10 +769,21 @@ export class HomeComponent implements AfterViewInit, OnDestroy {
   }
 
   /**
-   * Nombre de colonnes de la grille, aligné sur les classes col-* du template
-   * et les breakpoints Bootstrap (sm 576, md 768, lg 992, xl 1200, xxl 1400).
+   * Nombre de colonnes réellement rendu par la grille : mesuré sur le DOM
+   * (repeat(auto-fill, minmax(...)) de .channels-grid) pour que la navigation
+   * clavier ±colonnes reste exacte quelle que soit la taille de la fenêtre.
+   * Repli sur la largeur viewport quand la grille n'est pas rendue
+   * (mode browse, où navBrowse() est utilisé à la place).
    */
   gridColumns(): number {
+    const grid = this.channelsGrid?.nativeElement;
+    if (grid && grid.clientWidth > 0) {
+      const gap = parseFloat(getComputedStyle(grid).columnGap) || 0;
+      return Math.max(
+        1,
+        Math.floor((grid.clientWidth + gap) / (GRID_MIN_CARD_WIDTH_PX + gap)),
+      );
+    }
     const width = this.currentWindowSize;
     if (width >= 1400) return 6;
     if (width >= 1200) return 5;
