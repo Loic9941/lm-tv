@@ -96,7 +96,8 @@ Fichier : `<data_dir>/db.sqlite` où `data_dir` = `ProjectDirs("dev","fredol","o
 Les fournisseurs proposent le même film en plusieurs langues/qualités (« EN| Jumanji »,
 « FR| Jumanji », « Jumanji 4K [MULTI-SUB] »), toutes avec **la même URL d'affiche**.
 `sql::compute_variant_groups(tx, source_id)` les regroupe :
-- par URL d'image, au sein d'une source, uniquement pour les vrais films ;
+- par URL d'image et par type, au sein d'une source : vrais films entre eux, séries
+  Xtream entre elles (« EN| Jumanji » / « IT| Jumanji ») ;
 - noms d'épisodes (`S01 E05`) exclus : les séries M3U ne sont pas gérées ;
 - groupe de plus de `MAX_VARIANTS_PER_GROUP` (12) = image générique (documentaires,
   sport…), ignoré ;
@@ -104,7 +105,7 @@ Les fournisseurs proposent le même film en plusieurs langues/qualités (« EN| 
 
 Calcul fait à chaque import/refresh (`m3u.rs`, `xtream.rs`). Au démarrage, il est fait une
 fois pour les bases existantes (`backfill_variant_groups`, clé de réglage
-`variantGroupsVersion` : l'incrémenter force un recalcul). Ordre de grandeur sur la base de
+`variantGroupsVersion` : l'incrémenter force un recalcul ; version 2 = séries incluses). Ordre de grandeur sur la base de
 test : 50 898 entrées → 16 156 films, environ 40 % de cartes en moins.
 
 **Règles « le film, pas la version »**
@@ -131,7 +132,11 @@ test : 50 898 entrées → 16 156 films, environ 40 % de cartes en moins.
 | `/settings` | `settings/` | Réglages + tuiles par source |
 | `/movie/:id` | `movie-details/` | Fiche film |
 
-- `channel-tile/` : carte 16:9. Clic : film → `/movie/:id` ; série/groupe/saison → navigation
+- `channel-tile/` : deux formats, choisis par le conteneur (`[poster]`) pour garder une grille
+  homogène. **Affiche 2:3** (grille ou rangée ne contenant que des films/séries,
+  `isPosterType`) avec titre et année sous l'image. **Paysage 16:9** sinon, avec le titre en
+  surimpression. Les tailles suivent la fenêtre (`clamp(…vw…)`) : `gridColumns()` lit les
+  colonnes réellement rendues (`grid-template-columns`), sans constante à synchroniser. Clic : film → `/movie/:id` ; série/groupe/saison → navigation
   dans l'arbre ; live/épisode → `play` direct. Film en plusieurs versions : pastille
   « FR 5 ▾ » en haut à gauche. Le menu (`get_movie_variants`) change la version que
   représente la carte. Le choix n'est pas mémorisé. Clic droit : menu contextuel (record, favoris,

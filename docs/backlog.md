@@ -57,8 +57,6 @@ fenêtre mpv. (La fiche film gère désormais Play/Stop, voir « Corrigé ».)
 
 ## Dette / lisibilité
 
-- **D1 — P3** · `metadata.rs` recompile ses `Regex` à chaque appel de `clean_movie_name`.
-  Les passer en `LazyLock<Regex>`, comme `MPV_PATH`.
 - **D2 — P3** · Dans `metadata.rs`, le tier TMDB re-sérialise `cast_json` d'un aller-retour
   sans effet (l. ~783), et le `match` `Some(value @ Value::Object(_)) => value, Some(other) => other`
   ne sert à rien.
@@ -110,6 +108,9 @@ ensemble le 2026-12-07 :
   mais continuait en audio seul. Désormais, `run_mpv` surveille stdout, tue mpv et l'app
   affiche un toast explicite (évènement `mpv_decoder_error`). La duplication de la lecture
   d'erreur entre `play` et `play_trailer` a disparu (ex-D5). Tests : `mpv::tests_decoder`.
+
+- **D1** · Les regex de `clean_movie_name` sont des `LazyLock` (le nettoyage sert aussi à
+  l'affichage des cartes).
 
 ## Pistes fonctionnelles (non commencées)
 

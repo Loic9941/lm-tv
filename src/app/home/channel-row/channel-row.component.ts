@@ -1,5 +1,6 @@
 import { Component, ElementRef, Input, ViewChild } from "@angular/core";
 import { Channel } from "../../models/channel";
+import { isPosterType } from "../../models/mediaType";
 
 /**
  * Rangée horizontale défilante de l'accueil « style Netflix » (redesign phase 4).
@@ -20,6 +21,11 @@ export class ChannelRowComponent {
   @Input() viewMode: number = 0;
   /** Index plat de la première carte de la rangée (offset global dans le browse). */
   @Input() startIndex: number = 0;
+
+  /** Rangée au format affiche si elle ne contient que des films/séries. */
+  get poster(): boolean {
+    return this.channels.length > 0 && this.channels.every((c) => isPosterType(c));
+  }
 
   @ViewChild("scrollContainer") scrollContainer?: ElementRef<HTMLDivElement>;
 

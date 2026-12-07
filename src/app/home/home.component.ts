@@ -20,7 +20,7 @@ import {
 import { MemoryService } from "../memory.service";
 import { Channel } from "../models/channel";
 import { ViewMode } from "../models/viewMode";
-import { MediaType } from "../models/mediaType";
+import { MediaType, isPosterType } from "../models/mediaType";
 import { ToastrService } from "ngx-toastr";
 import { FocusArea, FocusAreaPrefix } from "../models/focusArea";
 import { invoke } from "@tauri-apps/api/core";
@@ -51,11 +51,6 @@ interface BrowseRow {
   /** ViewMode transmis aux cartes (menu contextuel History / Favorites). */
   viewMode: ViewMode;
 }
-
-/** Largeur minimale d'une carte de la grille — DOIT rester alignée avec le
- *  minmax(…, 220px) de .channels-grid (home.component.css) pour que
- *  gridColumns() corresponde au nombre de colonnes réellement rendu. */
-const GRID_MIN_CARD_WIDTH_PX = 220;
 
 @Component({
   selector: "app-home",
@@ -745,6 +740,11 @@ export class HomeComponent implements AfterViewInit, OnDestroy {
   // ==========================================================================
 
   /** Onglet Accueil, aucune recherche, aucun node ouvert → hero + rangées. */
+  /** Grille au format affiche (2:3) : seulement des films/séries à l'écran. */
+  get posterGrid(): boolean {
+    return this.channels.length > 0 && this.channels.every((c) => isPosterType(c));
+  }
+
   isBrowseMode(): boolean {
     return (
       this.filters?.view_type == ViewMode.All &&
@@ -867,11 +867,9 @@ export class HomeComponent implements AfterViewInit, OnDestroy {
   gridColumns(): number {
     const grid = this.channelsGrid?.nativeElement;
     if (grid && grid.clientWidth > 0) {
-      const gap = parseFloat(getComputedStyle(grid).columnGap) || 0;
-      return Math.max(
-        1,
-        Math.floor((grid.clientWidth + gap) / (GRID_MIN_CARD_WIDTH_PX + gap)),
-      );
+      // Colonnes réellement rendues (la largeur minimale dépend du format et de la fenêtre).
+      const columns = getComputedStyle(grid).gridTemplateColumns.split(" ").filter(Boolean).length;
+      if (columns > 0) return columns;
     }
     const width = this.currentWindowSize;
     if (width >= 1400) return 6;

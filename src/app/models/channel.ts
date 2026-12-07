@@ -22,4 +22,6 @@ export class Channel {
   variant_count?: number;
   /** Libellé de la version : « FR », « EN · 4K », « MULTI-SUB », « Original ». */
   variant_label?: string;
+  /** Nom nettoyé (films), calculé par le backend. */
+  display_name?: string;
 }

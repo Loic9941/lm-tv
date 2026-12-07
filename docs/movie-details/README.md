@@ -54,7 +54,20 @@ médias et le texte de recherche, puis le vide.
    Les tags alphabétiques de 3 lettres ou moins ne sont retirés qu'en **MAJUSCULES**, pour
    préserver « Le Dîner **de** cons ». Un tag qui constituerait tout le titre est gardé
    (« IT (2017) »).
-4. Normalise espaces et `|` ; si rien ne reste, garde le nom brut.
+4. Normalise espaces et `|`, retire séparateurs et crochets orphelins ; si rien ne reste,
+   garde le nom brut.
+
+Le nettoyage **conserve la ponctuation du titre** (« Ocean's Eleven », « Mission:
+Impossible ») : seuls les tags retirés disparaissent. Il gère aussi les caractères invisibles
+(marques de direction), les noms façon release (`The.Matrix.1999.1080p`) et les titres
+entièrement entre crochets (« [REC]² »). Les regex sont compilées une seule fois
+(`LazyLock`).
+
+**Affichage** : `display_name(raw)` donne « Titre (année) ». `sql::row_to_channel` le
+calcule pour tout canal `MOVIE` ou `SERIE` (champ `Channel.display_name`, non stocké) ; les cartes,
+leurs toasts et la fiche sans métadonnées l'affichent. L'infobulle garde le nom brut, et
+`name` reste la référence pour la recherche, les rattachements et le libellé de version.
+Coût : environ 6 µs par nom en release.
 
 Tests unitaires : `cargo test --lib metadata`.
 

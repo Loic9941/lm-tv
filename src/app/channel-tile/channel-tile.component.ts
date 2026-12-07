@@ -52,6 +52,9 @@ export class ChannelTileComponent implements OnDestroy, AfterViewInit {
   @Input() channel?: Channel;
   @Input() id!: number;
   @Input() viewMode: number = 0;
+  /** Format affiche 2:3 (films/séries), décidé par le conteneur pour que toute
+   *  une grille ou une rangée garde le même format. */
+  @Input() poster = false;
   // Référence nommée : la tuile a aussi un déclencheur pour le menu des versions.
   @ViewChild("contextTrigger", { static: true, read: MatMenuTrigger }) matMenuTrigger!: MatMenuTrigger;
   /** Versions du film (chargées à l'ouverture du sélecteur). */
@@ -177,8 +180,32 @@ export class ChannelTileComponent implements OnDestroy, AfterViewInit {
   }
 
   /** Film proposé en plusieurs versions (langues/qualités). */
+  /** Titre affiché : nom nettoyé pour les films, nom brut sinon (infobulle = nom brut). */
+  get displayName(): string {
+    return this.channel?.display_name || this.channel?.name || "";
+  }
+
+  /** Titre sous l'affiche, sans l'année (affichée en sous-titre). */
+  get captionTitle(): string {
+    return this.splitYear()[0];
+  }
+
+  /** Sous-titre sous l'affiche : année, sinon type pour les séries. */
+  get captionSubtitle(): string | undefined {
+    const year = this.splitYear()[1];
+    if (year) return year;
+    return this.channel?.media_type == MediaType.serie ? "Series" : undefined;
+  }
+
+  private splitYear(): [string, string | undefined] {
+    const match = /^(.*\S)\s+\((\d{4})\)$/.exec(this.displayName);
+    return match ? [match[1], match[2]] : [this.displayName, undefined];
+  }
+
   hasVariants(): boolean {
-    return this.isMovie() && (this.channel?.variant_count ?? 0) > 1;
+    // Films et séries (une série Xtream par langue) ; le clic ouvre la version choisie.
+    const groupable = this.isMovie() || this.channel?.media_type == MediaType.serie;
+    return groupable && (this.channel?.variant_count ?? 0) > 1;
   }
 
   /** Ouvre le sélecteur sans déclencher le clic de la tuile (fiche/lecture). */
@@ -211,10 +238,10 @@ export class ChannelTileComponent implements OnDestroy, AfterViewInit {
   async favorite() {
     let call = "favorite_channel";
     const wasFavorite = this.channel!.favorite;
-    let msg = `Added "${this.channel?.name}" to favorites`;
+    let msg = `Added "${this.displayName}" to favorites`;
     if (wasFavorite) {
       call = "unfavorite_channel";
-      msg = `Removed "${this.channel?.name}" from favorites`;
+      msg = `Removed "${this.displayName}" from favorites`;
     }
     try {
       await invoke(call, { channelId: this.channel!.id });
@@ -229,7 +256,7 @@ export class ChannelTileComponent implements OnDestroy, AfterViewInit {
         this.toastr.success(msg);
       }
     } catch (e) {
-      this.error.handleError(e, `Failed to add/remove "${this.channel?.name}" to/from favorites`);
+      this.error.handleError(e, `Failed to add/remove "${this.displayName}" to/from favorites`);
     }
   }
 
@@ -237,9 +264,9 @@ export class ChannelTileComponent implements OnDestroy, AfterViewInit {
     try {
       await invoke("remove_from_history", { id: this.channel!.id });
       this.memory.Refresh.next(false);
-      this.toastr.success(`Removed "${this.channel?.name}" from history`);
+      this.toastr.success(`Removed "${this.displayName}" from history`);
     } catch (e) {
-      this.error.handleError(e, `Failed to remove "${this.channel?.name}" from history`);
+      this.error.handleError(e, `Failed to remove "${this.displayName}" from history`);
     }
   }
 
@@ -252,7 +279,7 @@ export class ChannelTileComponent implements OnDestroy, AfterViewInit {
 
     const action = hide ? "Hidden" : "Unhidden";
     const type = isGroup ? "group " : "";
-    const msg = `${action} ${type}"${this.channel?.name}"`;
+    const msg = `${action} ${type}"${this.displayName}"`;
 
     try {
       await invoke(command, args);
@@ -260,7 +287,7 @@ export class ChannelTileComponent implements OnDestroy, AfterViewInit {
       this.fade = this.viewMode == ViewMode.Hidden ? !hide : hide;
       this.toastr.success(`${msg} (updates on reload)`);
     } catch (e) {
-      this.error.handleError(e, `Failed to hide/unhide "${this.channel?.name}"`);
+      this.error.handleError(e, `Failed to hide/unhide "${this.displayName}"`);
     }
   }
 

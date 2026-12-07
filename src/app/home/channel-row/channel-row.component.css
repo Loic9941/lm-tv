@@ -10,7 +10,7 @@
 .row-title {
   font-family: var(--font-display);
   font-weight: 700;
-  font-size: 1.2rem;
+  font-size: clamp(1.2rem, 0.8rem + 0.5vw, 1.6rem);
   color: var(--text);
   margin-bottom: 0.6rem;
 }
@@ -41,8 +41,17 @@
 
 .row-card {
   flex: 0 0 auto;
-  width: 240px;
+  width: clamp(240px, 17vw, 380px);
   scroll-snap-align: start;
+}
+
+.poster-row .row-card {
+  width: clamp(150px, 12vw, 260px);
+}
+
+/* Flèches centrées sur les images, pas sur les titres sous les affiches */
+.poster-row .row-scroll {
+  align-items: flex-start;
 }
 
 /* Flèches souris (superposées) : jamais atteignables au clavier
@@ -92,5 +101,9 @@
 @media screen and (max-width: 576px) {
   .row-card {
     width: 45vw;
+  }
+
+  .poster-row .row-card {
+    width: 38vw;
   }
 }

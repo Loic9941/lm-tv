@@ -138,7 +138,7 @@ export class MovieDetailsComponent implements OnInit, OnDestroy {
       // Jamais bloquant : la lecture reste possible sans métadonnées.
       console.error(e);
       this.metadataError = true;
-      this.metadata = { channel_id: this.channel.id, source: "none", title: this.channel.name ?? "" };
+      this.metadata = { channel_id: this.channel.id, source: "none", title: this.channel.display_name || this.channel.name || "" };
     } finally {
       this.loading = false;
     }
@@ -266,7 +266,7 @@ export class MovieDetailsComponent implements OnInit, OnDestroy {
 
   /** Titre affiché : titre résolu, sinon nom du canal. */
   get title(): string {
-    return this.metadata?.title ?? this.channel?.name ?? "";
+    return this.metadata?.title || this.channel?.display_name || this.channel?.name || "";
   }
 
   onPosterError(): void {

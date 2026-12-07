@@ -130,7 +130,7 @@ pub fn create_or_initialize_db() -> Result<()> {
 
 /// Version de l'algorithme de regroupement. L'incrémenter recalcule les
 /// groupes de toutes les sources au prochain démarrage.
-const VARIANT_GROUPS_VERSION: &str = "1";
+const VARIANT_GROUPS_VERSION: &str = "2"; // 2 : séries Xtream incluses
 const VARIANT_GROUPS_VERSION_KEY: &str = "variantGroupsVersion";
 
 /// Les sources importées avant cette fonctionnalité n'ont pas de groupes : on
@@ -739,13 +739,15 @@ pub fn compute_variant_groups(tx: &Transaction, source_id: i64) -> Result<()> {
         "UPDATE channels SET variant_group = NULL WHERE source_id = ? AND variant_group IS NOT NULL",
         params![source_id],
     )?;
-    let mut by_image: HashMap<String, Vec<i64>> = HashMap::new();
+    // Clé (type, image) : un film et une série ne sont jamais versions l'un de l'autre.
+    // Séries Xtream : une ligne SERIE par langue (« EN| Jumanji », « IT| Jumanji »).
+    let mut by_image: HashMap<(u8, String), Vec<i64>> = HashMap::new();
     {
         let mut stmt = tx.prepare(
             r#"
-            SELECT id, name, image FROM channels
+            SELECT id, name, image, media_type FROM channels
             WHERE source_id = ?
-            AND media_type = ?
+            AND media_type IN (?, ?)
             AND series_id IS NULL
             AND episode_num IS NULL
             AND url IS NOT NULL
@@ -753,19 +755,23 @@ pub fn compute_variant_groups(tx: &Transaction, source_id: i64) -> Result<()> {
             ORDER BY id
             "#,
         )?;
-        let rows = stmt.query_map(params![source_id, media_type::MOVIE], |r| {
-            Ok((
-                r.get::<_, i64>(0)?,
-                r.get::<_, Option<String>>(1)?,
-                r.get::<_, String>(2)?,
-            ))
-        })?;
+        let rows = stmt.query_map(
+            params![source_id, media_type::MOVIE, media_type::SERIE],
+            |r| {
+                Ok((
+                    r.get::<_, i64>(0)?,
+                    r.get::<_, Option<String>>(1)?,
+                    r.get::<_, String>(2)?,
+                    r.get::<_, u8>(3)?,
+                ))
+            },
+        )?;
         for row in rows {
-            let (id, name, image) = row?;
-            if EPISODE_NAME.is_match(name.as_deref().unwrap_or_default()) {
+            let (id, name, image, kind) = row?;
+            if kind == media_type::MOVIE && EPISODE_NAME.is_match(name.as_deref().unwrap_or_default()) {
                 continue;
             }
-            by_image.entry(image).or_default().push(id);
+            by_image.entry((kind, image)).or_default().push(id);
         }
     }
     let mut update = tx.prepare("UPDATE channels SET variant_group = ? WHERE id = ?")?;
@@ -883,6 +889,7 @@ fn season_row_to_channel(row: &Row) -> std::result::Result<Channel, rusqlite::Er
         variant_group: None,
         variant_count: None,
         variant_label: None,
+        display_name: None,
     })
 }
 
@@ -1276,6 +1283,7 @@ fn row_to_group(row: &Row) -> std::result::Result<Channel, rusqlite::Error> {
         variant_group: None,
         variant_count: None,
         variant_label: None,
+        display_name: None,
     };
     Ok(channel)
 }
@@ -1301,7 +1309,14 @@ fn row_to_channel(row: &Row) -> std::result::Result<Channel, rusqlite::Error> {
         variant_group: row.get("variant_group").ok().flatten(),
         variant_count: None,
         variant_label: None,
+        display_name: None,
     };
+    let mut channel = channel;
+    // Films et séries : titre lisible pour les cartes (« FR| Jumanji 4K » → « Jumanji »).
+    // `name` reste le nom brut (recherche, rattachements, version).
+    if channel.media_type == media_type::MOVIE || channel.media_type == media_type::SERIE {
+        channel.display_name = Some(crate::metadata::display_name(&channel.name));
+    }
     Ok(channel)
 }
 
@@ -1842,6 +1857,7 @@ fn row_to_custom_channel(row: &Row) -> Result<CustomChannel, rusqlite::Error> {
             variant_group: None,
             variant_count: None,
             variant_label: None,
+            display_name: None,
         },
         headers: Some(ChannelHttpHeaders {
             http_origin: row.get("http_origin")?,
@@ -2523,6 +2539,18 @@ mod tests_variants {
             )
             .unwrap();
         }
+        // Séries Xtream : url = series_id ; deux langues, même affiche que nulle autre.
+        for (name, image, kind) in [
+            ("EN| Jumanji", "/jumanji-tv.jpg", media_type::SERIE),
+            ("IT| Jumanji", "/jumanji-tv.jpg", media_type::SERIE),
+            ("Poster Twin", "/jumanji-tv.jpg", media_type::MOVIE), // même image, autre type
+        ] {
+            conn.execute(
+                "INSERT INTO channels (name, image, url, media_type, source_id) VALUES (?, ?, '42', ?, 1)",
+                params![name, image, kind],
+            )
+            .unwrap();
+        }
         for i in 0..(MAX_VARIANTS_PER_GROUP + 1) {
             conn.execute(
                 "INSERT INTO channels (name, image, url, media_type, source_id) VALUES (?, '/generic.jpg', 'http://x', 1, 1)",
@@ -2566,7 +2594,20 @@ mod tests_variants {
             .map(Result::unwrap)
             .collect();
         assert_eq!(&groups[..6], &[(1, Some(1)), (2, Some(1)), (3, Some(1)), (4, None), (5, None), (6, None)]);
-        assert!(groups[6..].iter().all(|(_, g)| g.is_none()), "generic image must not group");
+        assert_eq!(&groups[6..9], &[(7, Some(7)), (8, Some(7)), (9, None)], "series group, never with a movie");
+        assert!(groups[9..].iter().all(|(_, g)| g.is_none()), "generic image must not group");
+    }
+
+    #[test]
+    fn series_languages_are_grouped() {
+        let conn = setup();
+        let mut f = filters("jumanji", view_type::ALL, None);
+        f.media_types = Some(vec![media_type::SERIE]);
+        let result = search_channels(&conn, f).unwrap();
+        assert_eq!(names(&result), vec!["EN| Jumanji"]);
+        assert_eq!(result[0].variant_count, Some(2));
+        assert_eq!(result[0].variant_label.as_deref(), Some("EN"));
+        assert_eq!(result[0].display_name.as_deref(), Some("Jumanji"));
     }
 
     #[test]
@@ -2578,6 +2619,7 @@ mod tests_variants {
         assert_eq!(jumanji[0].name, "Jumanji 4K [MULTI-SUB]");
         assert_eq!(jumanji[0].variant_count, Some(3));
         assert_eq!(jumanji[0].variant_label.as_deref(), Some("4K · MULTI-SUB"));
+        assert_eq!(jumanji[0].display_name.as_deref(), Some("Jumanji"), "cards get a clean title");
         assert!(result.iter().any(|c| c.name == "EN| Show S01 E02"), "episodes stay separate");
     }
 
@@ -2617,3 +2659,4 @@ mod tests_variants {
         assert_eq!(names(&result), vec!["Jumanji 4K [MULTI-SUB]"]);
     }
 }
+

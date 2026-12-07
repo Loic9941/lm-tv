@@ -1,43 +1,53 @@
+<!-- Deux formats (inspirés de Plex / Infuse / Apple TV) :
+     - poster (films, séries) : affiche 2:3, titre et année SOUS l'image ;
+     - paysage (live, catégories, saisons) : 16:9, titre en surimpression. -->
 <div id="tile-{{ id }}" placement="top" tabindex="0" (keyup.enter)="click()" [ngClass]="{
     playing: starting,
-    faded: fade
+    faded: fade,
+    poster: poster
 }" [ngbTooltip]="channel?.name" triggers="hover" (click)="click()" class="channel"
   (contextmenu)="onRightClick($event)">
-  <img *ngIf="channel?.image && showImage" (error)="showImage = false" class="channel-image"
-    src="{{ channel?.image }}" />
-  <div *ngIf="!channel?.image || !showImage" class="channel-placeholder">
-    <svg fill="currentColor" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
-      <title>television</title>
-      <path
-        d="M21 17H3V5H21M21 3H3A2 2 0 0 0 1 5V17A2 2 0 0 0 3 19H8V21H16V19H21A2 2 0 0 0 23 17V5A2 2 0 0 0 21 3Z" />
-    </svg>
+  <div class="channel-art">
+    <img *ngIf="channel?.image && showImage" (error)="showImage = false" class="channel-image"
+      src="{{ channel?.image }}" />
+    <div *ngIf="!channel?.image || !showImage" class="channel-placeholder">
+      <svg fill="currentColor" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+        <title>television</title>
+        <path
+          d="M21 17H3V5H21M21 3H3A2 2 0 0 0 1 5V17A2 2 0 0 0 3 19H8V21H16V19H21A2 2 0 0 0 23 17V5A2 2 0 0 0 21 3Z" />
+      </svg>
+    </div>
+    <div class="channel-overlay" *ngIf="!poster">
+      <div class="channel-title">{{ displayName }}</div>
+    </div>
+    <!-- Sélecteur de version (langue/qualité) : films regroupés uniquement.
+         Hors navigation clavier (tabindex -1) pour ne pas casser le focus des tuiles. -->
+    <button *ngIf="hasVariants()" type="button" tabindex="-1" class="variant-pill"
+      [matMenuTriggerFor]="variantMenu" (click)="openVariants($event)" (keyup.enter)="$event.stopPropagation()"
+      [attr.aria-label]="'Version: ' + channel?.variant_label + ' (' + channel?.variant_count + ' versions)'">
+      <span>{{ channel?.variant_label }}</span>
+      <span class="variant-count">{{ channel?.variant_count }}</span>
+      <svg fill="currentColor" viewBox="0 0 24 24" class="variant-caret">
+        <path d="M7,10L12,15L17,10H7Z" />
+      </svg>
+    </button>
+    <div class="channel-badges">
+      <svg *ngIf="channel?.tv_archive === true" fill="currentColor" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"
+        class="archive-icon">
+        <title>archive-clock</title>
+        <path
+          d="M20 6H2V2H20V6M16.5 12H15V17L18.61 19.16L19.36 17.94L16.5 16.25V12M23 16C23 19.87 19.87 23 16 23C13.62 23 11.53 21.81 10.26 20H3V7H19V9.68C21.36 10.81 23 13.21 23 16M8 12H10.26C10.83 11.19 11.56 10.5 12.41 10H8.5C8.22 10 8 10.22 8 10.5V12M21 16C21 13.24 18.76 11 16 11S11 13.24 11 16 13.24 21 16 21 21 18.76 21 16Z" />
+      </svg>
+      <svg *ngIf="channel?.favorite" fill="currentColor" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"
+        class="favorite-icon">
+        <title>star</title>
+        <path d="M12,17.27L18.18,21L16.54,13.97L22,9.24L14.81,8.62L12,2L9.19,8.62L2,9.24L7.45,13.97L5.82,21L12,17.27Z" />
+      </svg>
+    </div>
   </div>
-  <div class="channel-overlay">
-    <div class="channel-title">{{ channel?.name }}</div>
-  </div>
-  <!-- Sélecteur de version (langue/qualité) : films regroupés uniquement.
-       Hors navigation clavier (tabindex -1) pour ne pas casser le focus des tuiles. -->
-  <button *ngIf="hasVariants()" type="button" tabindex="-1" class="variant-pill"
-    [matMenuTriggerFor]="variantMenu" (click)="openVariants($event)" (keyup.enter)="$event.stopPropagation()"
-    [attr.aria-label]="'Version: ' + channel?.variant_label + ' (' + channel?.variant_count + ' versions)'">
-    <span>{{ channel?.variant_label }}</span>
-    <span class="variant-count">{{ channel?.variant_count }}</span>
-    <svg fill="currentColor" viewBox="0 0 24 24" class="variant-caret">
-      <path d="M7,10L12,15L17,10H7Z" />
-    </svg>
-  </button>
-  <div class="channel-badges">
-    <svg *ngIf="channel?.tv_archive === true" fill="currentColor" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"
-      class="archive-icon">
-      <title>archive-clock</title>
-      <path
-        d="M20 6H2V2H20V6M16.5 12H15V17L18.61 19.16L19.36 17.94L16.5 16.25V12M23 16C23 19.87 19.87 23 16 23C13.62 23 11.53 21.81 10.26 20H3V7H19V9.68C21.36 10.81 23 13.21 23 16M8 12H10.26C10.83 11.19 11.56 10.5 12.41 10H8.5C8.22 10 8 10.22 8 10.5V12M21 16C21 13.24 18.76 11 16 11S11 13.24 11 16 13.24 21 16 21 21 18.76 21 16Z" />
-    </svg>
-    <svg *ngIf="channel?.favorite" fill="currentColor" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"
-      class="favorite-icon">
-      <title>star</title>
-      <path d="M12,17.27L18.18,21L16.54,13.97L22,9.24L14.81,8.62L12,2L9.19,8.62L2,9.24L7.45,13.97L5.82,21L12,17.27Z" />
-    </svg>
+  <div class="channel-caption" *ngIf="poster">
+    <div class="caption-title">{{ captionTitle }}</div>
+    <div class="caption-subtitle" *ngIf="captionSubtitle">{{ captionSubtitle }}</div>
   </div>
 </div>
 

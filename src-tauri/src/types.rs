@@ -44,6 +44,9 @@ pub struct Channel {
     /// les canaux groupés par `search` et `get_movie_variants`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub variant_label: Option<String>,
+    /// Nom nettoyé pour l'affichage (films uniquement), calculé à la lecture.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub display_name: Option<String>,
 }
 
 #[derive(Clone, PartialEq, Debug, Deserialize, Serialize, Default)]

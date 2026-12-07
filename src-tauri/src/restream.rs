@@ -182,6 +182,7 @@ pub async fn watch_self(
         variant_group: None,
         variant_count: None,
         variant_label: None,
+        display_name: None,
     };
     mpv::play(channel, false, None, None, state, app).await
 }
@@ -208,6 +209,7 @@ pub fn share_restream(address: String, channel: Channel, path: String) -> Result
             variant_group: None,
             variant_count: None,
             variant_label: None,
+            display_name: None,
         },
     };
     serialize_to_file(channel, path)

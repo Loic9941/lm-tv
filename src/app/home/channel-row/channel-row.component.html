@@ -1,4 +1,4 @@
-<section class="channel-row" *ngIf="channels.length > 0">
+<section class="channel-row" [class.poster-row]="poster" *ngIf="channels.length > 0">
   <h2 class="row-title">{{ title }}</h2>
   <div class="row-scroller">
     <button class="row-arrow row-arrow-left" tabindex="-1" aria-hidden="true" (click)="scroll(-1)">
@@ -9,7 +9,7 @@
     <div class="row-scroll" #scrollContainer>
       <app-channel-tile *ngFor="let channel of channels; let i = index" class="row-card"
         [attr.id]="startIndex === 0 && i === 0 ? 'first' : null" [id]="startIndex + i"
-        [channel]="channel" [viewMode]="viewMode"></app-channel-tile>
+        [channel]="channel" [viewMode]="viewMode" [poster]="poster"></app-channel-tile>
     </div>
     <button class="row-arrow row-arrow-right" tabindex="-1" aria-hidden="true" (click)="scroll(1)">
       <svg viewBox="0 0 24 24" fill="currentColor" xmlns="http://www.w3.org/2000/svg">

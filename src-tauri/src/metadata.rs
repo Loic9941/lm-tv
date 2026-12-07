@@ -34,22 +34,32 @@ pub struct CleanedName {
 fn strip_standalone_token(working: &str, tag: &str) -> String {
     let upper_tag = tag.to_uppercase();
     let case_sensitive = tag.chars().count() <= 3 && tag.chars().all(|c| c.is_alphabetic());
-    working
-        .split(|c: char| !(c.is_alphanumeric() || c == '-'))
-        .map(|token| {
-            let matches = if case_sensitive {
-                token == upper_tag
-            } else {
-                token.to_uppercase() == upper_tag
-            };
-            if matches {
-                ""
-            } else {
-                token
-            }
-        })
-        .collect::<Vec<_>>()
-        .join(" ")
+    let is_token_char = |c: char| c.is_alphanumeric() || c == '-';
+    // Seuls les tokens retirés disparaissent : la ponctuation du titre
+    // (« Ocean's Eleven », « Mission: Impossible ») est conservée pour l'affichage.
+    let mut result = String::with_capacity(working.len());
+    let mut token = String::new();
+    let flush = |token: &mut String, result: &mut String| {
+        let matches = if case_sensitive {
+            *token == upper_tag
+        } else {
+            token.to_uppercase() == upper_tag
+        };
+        if !matches {
+            result.push_str(token);
+        }
+        token.clear();
+    };
+    for c in working.chars() {
+        if is_token_char(c) {
+            token.push(c);
+        } else {
+            flush(&mut token, &mut result);
+            result.push(c);
+        }
+    }
+    flush(&mut token, &mut result);
+    result
 }
 
 /// Codes langue/pays utilisés comme préfixe de catégorie par les fournisseurs
@@ -127,42 +137,43 @@ pub fn variant_label(name: &str) -> String {
 }
 
 pub fn clean_movie_name(raw: &str) -> CleanedName {
-    let mut working = strip_category_prefix(raw.trim());
+    static BRACKET_YEAR: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"[\[(]\s*((?:19|20)\d{2})\s*[\]\)]").unwrap());
+    static BRACKET_GROUP: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"[\[\(\{][^\]\)\}]*[\]\)\}]").unwrap());
+    static PIPE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\s*\|\s*").unwrap());
+    // Séparateurs orphelins laissés par un tag retiré (« Titre - - », « Titre , »).
+    static ORPHAN_SEPARATORS: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"(\s[-_.,]+)(\s[-_.,]+)+(\s|$)").unwrap());
+    static SPACES: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\s+").unwrap());
+
+    // Caractères invisibles (marques de direction, BOM) laissés par certains fournisseurs.
+    let raw_visible: String = raw
+        .chars()
+        .filter(|c| !matches!(c, '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{feff}'))
+        .collect();
+    let mut working = strip_category_prefix(raw_visible.trim());
+
+    // 0. Noms façon release (« The.Matrix.1999.1080p ») : points/underscores → espaces.
+    //    Au moins deux séparateurs, pour garder « #No_Filter ».
+    if !working.contains(char::is_whitespace) && working.matches(['.', '_']).count() >= 2 {
+        working = working.replace(['.', '_'], " ");
+    }
 
     // 1. Extract year from (1999), [1999] or a trailing standalone token.
     let mut year: Option<u16> = None;
-    if let Some(caps) = Regex::new(r"[\[(]\s*((?:19|20)\d{2})\s*[\]\)]")
-        .unwrap()
-        .captures(&working)
-    {
-        year = caps
-            .get(1)
-            .and_then(|m| m.as_str().parse::<u16>().ok());
-        working = Regex::new(r"[\[(]\s*(?:19|20)\d{2}\s*[\]\)]")
-            .unwrap()
-            .replace_all(&working, "")
-            .to_string();
+    if let Some(caps) = BRACKET_YEAR.captures(&working) {
+        year = caps[1].parse::<u16>().ok();
+        working = BRACKET_YEAR.replace_all(&working, "").to_string();
     }
-    if year.is_none() {
-        if let Some(caps) = Regex::new(r"(?i)\b((?:19|20)\d{2})\b\s*$")
-            .unwrap()
-            .captures(&working)
-        {
-            year = caps
-                .get(1)
-                .and_then(|m| m.as_str().parse::<u16>().ok());
-            working = Regex::new(r"(?i)\b(?:19|20)\d{2}\b\s*$")
-                .unwrap()
-                .replace_all(&working, "")
-                .to_string();
-        }
-    }
+    extract_trailing_year(&mut working, &mut year);
 
-    // 2. Strip bracket groups (year already extracted above).
-    working = Regex::new(r"[\[\(\{][^\]\)\}]*[\]\)\}]")
-        .unwrap()
-        .replace_all(&working, "")
-        .to_string();
+    // 2. Strip bracket groups (year already extracted above), sauf s'ils portent
+    //    tout le titre (« [REC]² », « [Cargo] »).
+    let without_brackets = BRACKET_GROUP.replace_all(&working, "").to_string();
+    if without_brackets.chars().any(char::is_alphabetic) || !working.chars().any(char::is_alphabetic) {
+        working = without_brackets;
+    }
 
     // 3. Strip language / country / source tags (standalone tokens only).
     let language_tags = [
@@ -173,7 +184,7 @@ pub fn clean_movie_name(raw: &str) -> CleanedName {
     // Un tag qui serait tout le titre (« IT », « UP ») est conservé.
     for tag in language_tags {
         let stripped = strip_standalone_token(&working, tag);
-        if !stripped.trim().is_empty() {
+        if !is_blank_title(&stripped) {
             working = stripped;
         }
     }
@@ -186,23 +197,63 @@ pub fn clean_movie_name(raw: &str) -> CleanedName {
     ];
     for tag in quality_tags {
         let stripped = strip_standalone_token(&working, tag);
-        if !stripped.trim().is_empty() {
+        if !is_blank_title(&stripped) {
             working = stripped;
         }
     }
 
+    // L'année peut être suivie de tags (« Titre 1999 1080p ») : second essai.
+    working = working.trim_end_matches(|c: char| "-_.,| ".contains(c)).to_string();
+    extract_trailing_year(&mut working, &mut year);
+
     // 5. Normalize.
-    working = Regex::new(r"\s*\|\s*").unwrap().replace_all(&working, " ").to_string();
-    working = Regex::new(r"\s+").unwrap().replace_all(&working, " ").to_string();
-    working = working.trim().trim_matches(|c| "-_.,| ".contains(c)).trim().to_string();
+    working = PIPE.replace_all(&working, " ").to_string();
+    working = SPACES.replace_all(&working, " ").to_string();
+    working = ORPHAN_SEPARATORS.replace_all(&working, "$1$3").to_string();
+    working = working.trim().trim_matches(|c| "-_.,|: ".contains(c)).trim().to_string();
+    // Crochet orphelin d'un tag mal fermé (« Nuked |MULTI-SUB] »).
+    if working.matches('[').count() != working.matches(']').count() {
+        working = working.trim_matches(|c| "[] ".contains(c)).to_string();
+    }
 
     // 6. Fallback to the raw name when nothing meaningful is left.
-    let title = if working.is_empty() {
+    let title = if is_blank_title(&working) {
         raw.to_string()
     } else {
         working
     };
     CleanedName { title, year }
+}
+
+/// Retire une année finale isolée (« Titre 1999 ») si aucune n'est encore connue.
+/// « 2012 » seul est un titre, pas une année.
+fn extract_trailing_year(working: &mut String, year: &mut Option<u16>) {
+    static TRAILING_YEAR: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"\b((?:19|20)\d{2})\b\s*$").unwrap());
+    if year.is_some() {
+        return;
+    }
+    if let Some(caps) = TRAILING_YEAR.captures(working) {
+        let start = caps.get(0).unwrap().start();
+        if !working[..start].trim().is_empty() {
+            *year = caps[1].parse::<u16>().ok();
+            working.truncate(start);
+        }
+    }
+}
+
+/// Vrai si le texte ne contient ni lettre ni chiffre.
+fn is_blank_title(text: &str) -> bool {
+    !text.chars().any(char::is_alphanumeric)
+}
+
+/// Titre lisible pour les cartes : nom nettoyé, suivi de l'année si connue.
+pub fn display_name(raw: &str) -> String {
+    let cleaned = clean_movie_name(raw);
+    match cleaned.year {
+        Some(year) => format!("{} ({year})", cleaned.title),
+        None => cleaned.title,
+    }
 }
 
 fn map_tmdb_language(lang: Option<&str>) -> String {
@@ -1085,7 +1136,7 @@ mod tests {
         assert_eq!(clean_movie_name("EN: Heat").title, "Heat");
         assert_eq!(
             clean_movie_name("The Hunger Games: Mockingjay - Part 1  [MULTI-SUB]").title,
-            "The Hunger Games Mockingjay - Part 1"
+            "The Hunger Games: Mockingjay - Part 1"
         );
         // Pas de code connu avant le tiret : c'est un vrai titre.
         assert_eq!(clean_movie_name("Mission - Impossible").title, "Mission - Impossible");
@@ -1190,6 +1241,21 @@ mod tests {
         let cleaned = clean_movie_name("Big Movie (1999) ITA | MULTI");
         assert_eq!(cleaned.title, "Big Movie");
         assert_eq!(cleaned.year, Some(1999));
+    }
+
+    #[test]
+    fn display_name_is_readable() {
+        assert_eq!(display_name("FR| Jumanji (1995) [MULTI-SUB]"), "Jumanji (1995)");
+        assert_eq!(display_name("EN| Ocean's Eleven 4K"), "Ocean's Eleven");
+        assert_eq!(display_name("Mission: Impossible - FRENCH - 1080p"), "Mission: Impossible");
+        assert_eq!(display_name("The.Matrix.1999.1080p"), "The Matrix (1999)");
+        assert_eq!(display_name("2012"), "2012");
+        assert_eq!(display_name("Le Dîner de cons"), "Le Dîner de cons");
+        assert_eq!(display_name("Nuked |MULTI-SUB]"), "Nuked");
+        assert_eq!(display_name("The Christmas Showdown [MULTI-SUB|"), "The Christmas Showdown");
+        assert_eq!(display_name("EN| [REC]²"), "[REC]²");
+        assert_eq!(display_name("FR| #No_Filter"), "#No_Filter");
+        assert_eq!(display_name("FR| \u{200e}Retour au lycée - 2026 [VOSTFR]"), "Retour au lycée (2026)");
     }
 
     #[test]
@@ -1366,6 +1432,7 @@ mod tests {
             variant_group: None,
             variant_count: None,
             variant_label: None,
+            display_name: None,
         }
     }
 
@@ -1391,9 +1458,11 @@ mod tests {
             variant_group: None,
             variant_count: None,
             variant_label: None,
+            display_name: None,
         };
         assert!(xtream_info_to_metadata(&info, &channel, None, None, None).is_none());
         let info = serde_json::json!({"name": "Some Movie", "plot": "A plot."});
         assert!(xtream_info_to_metadata(&info, &channel, None, None, None).is_some());
     }
 }
+
