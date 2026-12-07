@@ -47,10 +47,6 @@ avant cette branche.
 **Piste** : `e.without_url()` avant de logger, ou envoyer la clé TMDB en en-tête
 (`Authorization: Bearer` avec un token v4).
 
-### R3 — P3 · La langue ne fait pas partie de la clé du cache de métadonnées
-Les fiches restent dans la langue du premier fetch pendant 30 jours.
-**Piste** : stocker `language` dans `movie_metadata` et invalider le cache si elle diffère.
-
 ### R4 — P3 · La bande-annonce ne peut pas être annulée
 `play_trailer` n'a pas de token, donc `cancel_play` ne l'arrête pas. Il faut fermer la
 fenêtre mpv. (La fiche film gère désormais Play/Stop, voir « Corrigé ».)
@@ -62,8 +58,8 @@ fenêtre mpv. (La fiche film gère désormais Play/Stop, voir « Corrigé ».)
   ne sert à rien.
 - **D3 — P3** · Chaînes magiques `"xtream"` / `"tmdb"` / `"none"` pour `source`, dupliquées
   entre Rust et TS. Un enum serde (`#[serde(rename_all = "lowercase")]`) les remplacerait.
-- **D4 — P3** · Le seuil « terminé » `0.95` est défini deux fois : `FINISHED_RATIO` en Rust et
-  une valeur en dur dans `progressRatio` en TS.
+- **D4 — P3** · Le seuil « terminé » `0.95` est défini deux fois : `FINISHED_RATIO` en Rust
+  (désormais utilisé aussi par `sql.rs`) et une valeur en dur dans `progressRatio` en TS.
 - **D6 — P3** · `MemoryService` mélange `currentFilters` (camelCase) et `MovieContext`
   (PascalCase, comme le reste du service). `currentFilters` est une **référence** vers
   l'objet `filters` du Home, qui est muté ensuite. La copie faite dans `openDetails` est donc
@@ -74,6 +70,10 @@ fenêtre mpv. (La fiche film gère désormais Play/Stop, voir « Corrigé ».)
   (`m3u.rs`).
 
 ## Corrigé
+
+- **R3** (2026-12-07) · La langue fait désormais partie du cache de métadonnées
+  (`movie_metadata.language`, migration n°14), avec un réglage « TMDB language ».
+  Voir [`movie-details/README.md`](movie-details/README.md) §3.3.
 
 Corrections du 2026-12-07, sur la branche `feature/movie-details-phase-1`, commitées
 ensemble le 2026-12-07 :
@@ -116,6 +116,7 @@ ensemble le 2026-12-07 :
 
 - Rangée « Continue Watching » alimentée par `watch_progress` (aujourd'hui, l'historique
   `last_watched` sert de substitut ; cf. redesign phase 4).
-- Fiches pour les séries Xtream (`get_series_info`) et TMDB TV.
+- Fiches pour les séries Xtream (`get_series_info`) et TMDB TV : plan dans
+  [`series-details/README.md`](series-details/README.md).
 - Préchargement des métadonnées en tâche de fond (affiche et note sur les cartes).
 - Slot « Recommended for You » réservé par le redesign, non affiché.

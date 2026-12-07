@@ -1,0 +1,126 @@
+# Fiche série (`/series/:id`) — plan
+
+> Rédigé le 2026-12-07. Statut : **plan, non commencé**.
+> S'appuie sur la fiche film : [`../movie-details/README.md`](../movie-details/README.md).
+
+## 0. Constat
+
+- Cliquer sur une série Xtream (`media_type = SERIE`) appelle `get_episodes`, puis entre
+  dans l'arbre Saisons → Épisodes de l'accueil (`SetNode`). Aucun synopsis n'est affiché.
+- `get_series_info` (Xtream) renvoie déjà un objet `info` (`plot`, `cast`, `director`,
+  `genre`, `releaseDate`, `rating`, `backdrop_path`, `youtube_trailer`,
+  `episode_run_time`, parfois `tmdb`). `xtream::XtreamSeries` ne désérialise que
+  `seasons` et `episodes` : **la fiche est reçue puis jetée**.
+- `metadata::get_movie_metadata` refuse tout ce qui n'est pas `MOVIE` (`bail!`).
+- Une série Xtream n'a **pas de `stream_id`** : `url` = `series_id`. `restore_movie_data`
+  ne rattache que des `MOVIE` (par `stream_id` ou par nom).
+
+**Périmètre** : séries Xtream uniquement. Les séries M3U sont aujourd'hui des films
+(`M1` du backlog) : elles en profiteront quand `M1` sera traité.
+
+## 1. Choix d'interface (recommandé)
+
+Une **page de détail `/series/:id`** symétrique de `/movie/:id` : backdrop, affiche,
+synopsis, note, genres, casting, créateurs, nombre de saisons, bande-annonce. Puis, en
+phase 3, la liste des épisodes **dans la page** (puces de saison + liste d'épisodes).
+
+Alternative écartée : un bandeau de synopsis au-dessus de la grille des saisons de
+l'accueil. C'est moins de travail, mais l'expérience reste différente de celle des films
+et la grille des saisons n'apporte rien.
+
+## 2. Phases
+
+### Phase 1 — Backend métadonnées séries
+
+**Tier Xtream** (`metadata.rs`)
+- `fetch_xtream_series_info(source, channel)` : `action=get_series_info&series_id=<url>`.
+  Appel indépendant de `get_episodes`, qui court-circuite dès que les épisodes sont en base.
+- Réutiliser `xtream_info_to_metadata` : mêmes clés que la VOD, sauf
+  `episode_run_time` → `runtime` et `cover` → poster. Exiger un `plot` non vide, comme
+  pour les films.
+- Si `info.tmdb` (ou `tmdb_id`) est présent et qu'une clé TMDB existe, compléter par
+  `tv/{id}` sans passer par la recherche. *Bonus* : faire de même pour les films.
+
+**Tier TMDB**
+- Généraliser la recherche avec un `enum TmdbKind { Movie, Tv }` :
+  - `search/movie` | `search/tv` ; `movie/{id}` | `tv/{id}` (`append_to_response=credits,videos`) ;
+  - `TmdbSearchResult` : `#[serde(alias = "name")]` sur `title`,
+    `alias = "original_name"`, `alias = "first_air_date"`. Le scoring
+    (`rank_candidates`, `pick_candidate`, seuil 0.5, poster identique) reste le même ;
+  - paramètre d'année : `year` (movie) ou `first_air_date_year` (tv).
+- `TmdbTvDetails` → `StoredMovieMetadata` : `name`, `original_name`, année de
+  `first_air_date`, `episode_run_time[0]` → `runtime`, `created_by[].name` → `director`
+  (libellé « Created by » côté UI), `number_of_seasons`, `status`.
+- Nom nettoyé : `clean_movie_name` convient (préfixes `EN|`, année). À vérifier sur des
+  cas comme `The Office (US)` et `Doctor Who (2005)`, et ajouter des tests.
+
+**Stockage** : réutiliser `movie_metadata`, indexée par `channel_id` (les séries sont des
+lignes de `channels`). Migration n°14 (append-only) : `season_count INTEGER`,
+`status TEXT`. Le cache de 30 jours s'applique tel quel.
+
+**Rafraîchissement de source** : dans `restore_movie_data`, passer de
+`c.media_type = MOVIE` à `IN (MOVIE, SERIE)`. Pour les séries, rattacher par `url`
+(`series_id`, stable) : il faut conserver `url` dans la table temporaire de `wipe`.
+`watch_progress` ne change pas (pas de progression au niveau de la série).
+
+**Commande** : `get_movie_metadata` accepte `SERIE` et choisit le traitement selon
+`media_type`. `MovieMetadata` gagne `kind` (`"movie"` | `"series"`), `season_count` et
+`status` (miroir TS dans `models/movieMetadata.ts`). Renommer la commande en
+`get_metadata` peut attendre : à noter en dette `D10`.
+
+Tests : parsing d'un `get_series_info` réel (`info` objet, `info: []`, `backdrop_path`
+en tableau), scoring sur des résultats `search/tv`, `restore_movie_data` pour une série.
+
+### Phase 2 — Page `/series/:id`
+
+- Route `/series/:id`. Recommandé : **réutiliser `MovieDetailsComponent`** avec un mode
+  série (`route.data.kind`), plutôt que dupliquer 370 lignes. Différences :
+  - pas de Play/Resume/Restart ni de puces de version de lecture ;
+  - bouton principal **« Episodes »** (`playButton` → `episodesButton`, autofocus) ;
+  - méta : « N seasons · Ended/Returning », « Created by … » au lieu de « Director » ;
+  - Trailer, Favori et Refresh sont conservés.
+- Tuile (`ChannelTileComponent.click`) : `SERIE` → `openDetails()` vers `/series/:id`.
+  Le contexte est sauvegardé (`MovieContext`) comme pour les films.
+- Phase 2 seule : « Episodes » revient à l'accueil et ouvre le nœud série
+  (`get_episodes` puis `SetNode`, logique actuelle extraite de `click()` dans un service).
+  Échap ramène à l'accueil.
+
+### Phase 3 — Épisodes dans la page
+
+- `get_episodes` au chargement, non bloquant. Puis `search` avec
+  `filters.series_id = url` pour les saisons, puis avec `season` pour les épisodes.
+- Puces de saison (avec le `overview`/`cover` de `XtreamSeason`, à conserver dans
+  `seasons`). Liste des épisodes : numéro, titre, vignette (`info.movie_image`), durée.
+  Clic → `play` (avec la playlist des épisodes suivants, comme aujourd'hui).
+- Navigation clavier : Haut/Bas entre les épisodes, Gauche/Droite entre les saisons.
+  IDs de focus à définir (`season-N`, `episode-N`).
+- Ensuite, l'arbre Saisons → Épisodes de l'accueil n'est plus atteint depuis une tuile
+  de série. Le conserver pour la vue Hidden et les catégories, ou le retirer : à décider
+  après la phase 3.
+
+### Hors périmètre (pistes)
+
+- Synopsis par épisode (`info.plot` des épisodes Xtream, `tv/{id}/season/{n}` TMDB).
+- Progression par épisode et « Continue Watching » pour les séries.
+- Séries M3U (dépend de `M1`).
+
+## 3. Fichiers touchés
+
+| Phase | Fichiers |
+|---|---|
+| 1 | `metadata.rs`, `sql.rs` (migration n°14, `upsert`/`get`, `wipe`, `restore_movie_data`), `types.rs`, `lib.rs` (aucune nouvelle commande), `models/movieMetadata.ts` |
+| 2 | `app-routing.module.ts`, `movie-details/*`, `channel-tile.component.ts`, `memory.service.ts` |
+| 3 | `movie-details/*` (ou un sous-composant `episode-list/`), `xtream.rs` (conserver `overview`/`cover` des saisons) |
+
+Docs à mettre à jour à chaque phase : ce fichier, `architecture.md` (route, migration,
+champs), `backlog.md` (M1, nouvelle dette D10), l'index `docs/README.md`.
+
+## 4. Vérification
+
+- `cargo test --lib metadata sql`.
+- Série Xtream avec un `plot` → `source=xtream`. Série sans `plot` et clé TMDB →
+  `source=tmdb` et la bonne série (comparer l'année de `first_air_date`).
+- Rafraîchir la source : la fiche de la série doit rester en cache (pas de nouveau fetch
+  dans les logs `[metadata]`).
+- Clavier : tuile série → fiche → Episodes → épisode → lecture ; Échap revient à chaque
+  niveau.

@@ -62,6 +62,82 @@ fn strip_standalone_token(working: &str, tag: &str) -> String {
     result
 }
 
+/// Sigles gardés en majuscules quand un nom de catégorie est remis en casse normale.
+const CATEGORY_ACRONYMS: &[&str] = &[
+    "USA", "UK", "US", "TV", "HD", "FHD", "UHD", "SD", "4K", "3D", "VIP", "PPV", "VOD", "VOSTFR",
+    "ESPN", "HBO", "BBC", "CNN", "NBA", "NFL", "NHL", "MLB", "UFC", "WWE", "MMA", "F1", "MBC",
+    "OSN", "DAZN", "BEIN", "AMC", "TNT", "TF1", "RAI", "ITV", "BT", "CBS", "NBC", "ABC", "FOX",
+    "MTV", "DSTV", "RTL", "SFR", "TRT", "ATV", "UEFA", "FIFA", "IPTV", "LGBT", "LGBTQ", "DC",
+    "XXX", "VF", "VO", "VOST", "EN", "FR", "IT", "ES", "DE", "AR", "TR", "NL", "PT", "IN",
+];
+
+/// Découpe un nom de catégorie fournisseur en (langue/région, nom lisible) :
+/// - `[FR] RECEMENT AJOUTER` → (`FR`, « Recement Ajouter ») ;
+/// - `EU | SPAIN SPORTS` → (`EU`, « Spain Sports ») ;
+/// - `[MULTI-LANG] TOP 2026` → (`MULTI`, « Top 2026 »).
+/// Le nom n'est remis en casse normale que s'il est entièrement en majuscules.
+pub fn parse_category_name(raw: &str) -> (Option<String>, String) {
+    static BRACKET: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"^\s*\[([^\]]{1,12})\]\s*[|:-]?\s*(.+)$").unwrap());
+    static PIPE: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"^\s*([\p{Lu}0-9/+&-]{1,6}(?: [\p{Lu}0-9]{1,3})?)\s*\|\s*(.+)$").unwrap());
+    let trimmed = raw.trim();
+    let (tag, rest) = if let Some(caps) = BRACKET.captures(trimmed) {
+        (Some(caps[1].trim().to_string()), caps[2].to_string())
+    } else if let Some(caps) = PIPE.captures(trimmed) {
+        (Some(caps[1].trim().to_string()), caps[2].to_string())
+    } else {
+        (None, trimmed.to_string())
+    };
+    let tag = tag.map(|t| {
+        let upper = t.to_uppercase();
+        if upper.starts_with("MULTI") { "MULTI".to_string() } else { upper }
+    });
+    let rest = rest.trim();
+    let display = if rest.chars().any(char::is_lowercase) {
+        rest.to_string()
+    } else {
+        title_case_category(rest)
+    };
+    (tag, if display.is_empty() { trimmed.to_string() } else { display })
+}
+
+/// « RECEMENT AJOUTER » → « Recement Ajouter », en gardant sigles et tokens
+/// numériques (« USA HULU » → « USA Hulu », « (4K&1080P) » inchangé).
+fn title_case_category(text: &str) -> String {
+    text.split(' ')
+        .map(|word| {
+            let core: String = word.chars().filter(|c| c.is_alphanumeric()).collect();
+            if core.is_empty()
+                || core.chars().any(|c| c.is_ascii_digit())
+                || CATEGORY_ACRONYMS.contains(&core.as_str())
+            {
+                return word.to_string();
+            }
+            let mut out = String::with_capacity(word.len());
+            let mut first = true;
+            for c in word.chars() {
+                if c.is_alphabetic() {
+                    if first {
+                        out.extend(c.to_uppercase());
+                        first = false;
+                    } else {
+                        out.extend(c.to_lowercase());
+                    }
+                } else {
+                    // « SCI-FI » → « Sci-Fi », « D'ACTION » → « D'action »
+                    if c == '-' || c == '/' || c == '(' || c == '&' {
+                        first = true;
+                    }
+                    out.push(c);
+                }
+            }
+            out
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
 /// Codes langue/pays utilisés comme préfixe de catégorie par les fournisseurs
 /// (« AR| Titre », « FR - Titre », « EN: Titre »).
 const CATEGORY_PREFIX_CODES: &[&str] = &[
@@ -74,7 +150,7 @@ const CATEGORY_PREFIX_CODES: &[&str] = &[
 /// - `XX| Titre` / `4K-AR| Titre` : codes courts en majuscules suivis de `|` ;
 /// - `FR - Titre` / `EN: Titre` : uniquement pour un code connu, pour ne pas
 ///   couper un vrai titre (« Mission - Impossible »).
-fn strip_category_prefix(working: &str) -> String {
+pub fn strip_category_prefix(working: &str) -> String {
     static PIPE_PREFIX: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(r"^\s*(?:[A-Z0-9+]{1,4}\s*[-_ ]\s*){0,2}[A-Z0-9+]{1,4}\s*\|\s*").unwrap()
     });
@@ -256,6 +332,20 @@ pub fn display_name(raw: &str) -> String {
     }
 }
 
+/// Langues proposées dans les réglages (« TMDB language »).
+pub const TMDB_LANGUAGES: &[&str] = &[
+    "fr", "en", "it", "es", "de", "pt", "ru", "zh", "ja", "ar", "hi", "ko",
+];
+
+/// Langue TMDB effective : le réglage s'il est défini (et différent de
+/// « auto »), sinon la langue du système transmise par le frontend.
+fn resolve_tmdb_language(setting: Option<&str>, system: Option<&str>) -> String {
+    match setting.map(str::trim).filter(|s| !s.is_empty() && *s != "auto") {
+        Some(lang) => map_tmdb_language(Some(lang)),
+        None => map_tmdb_language(system),
+    }
+}
+
 fn map_tmdb_language(lang: Option<&str>) -> String {
     let primary = lang
         .unwrap_or("en")
@@ -263,11 +353,10 @@ fn map_tmdb_language(lang: Option<&str>) -> String {
         .next()
         .unwrap_or("en")
         .to_lowercase();
-    match primary.as_str() {
-        "fr" | "en" | "it" | "es" | "de" | "pt" | "ru" | "zh" | "ja" | "ar" | "hi" | "ko" => {
-            primary
-        }
-        _ => "en".to_string(),
+    if TMDB_LANGUAGES.contains(&primary.as_str()) {
+        primary
+    } else {
+        "en".to_string()
     }
 }
 
@@ -712,6 +801,7 @@ fn tmdb_extract(details: TmdbMovieDetails) -> StoredMovieMetadata {
         trailer_key: trailer.and_then(|t| t.key.clone()),
         trailer_site: trailer.and_then(|t| t.site.clone()),
         fetched_at: Some(chrono::Utc::now().timestamp()),
+        language: None, // filled by caller
     }
 }
 
@@ -899,6 +989,7 @@ fn xtream_info_to_metadata(
         trailer_site: trailer_key.as_ref().map(|_| "YouTube".to_string()),
         trailer_key,
         fetched_at: Some(chrono::Utc::now().timestamp()),
+        language: None,
     })
 }
 
@@ -1007,6 +1098,43 @@ fn stored_to_movie_metadata(stored: &StoredMovieMetadata, channel: &Channel) -> 
     }
 }
 
+/// Une fiche en cache est réutilisable si elle est dans la langue demandée.
+/// Les fiches Xtream brutes (pas de langue) restent valables, sauf si elles
+/// portent un id TMDB et qu'une clé est configurée : elles peuvent alors être
+/// localisées.
+fn cache_matches_language(stored: &StoredMovieMetadata, language: &str, has_api_key: bool) -> bool {
+    if stored.language.as_deref() == Some(language) {
+        return true;
+    }
+    stored.source == "xtream"
+        && stored.language.is_none()
+        && !(has_api_key && stored.tmdb_id.is_some())
+}
+
+/// Fiche TMDB localisée, complétée par ce que seul le fournisseur Xtream donne
+/// (bande-annonce, fond, affiche manquants).
+fn merge_xtream_into_tmdb(
+    mut tmdb: StoredMovieMetadata,
+    xtream: StoredMovieMetadata,
+    language: &str,
+) -> StoredMovieMetadata {
+    tmdb.channel_id = xtream.channel_id;
+    tmdb.language = Some(language.to_string());
+    if tmdb.title.trim().is_empty() {
+        tmdb.title = xtream.title;
+    }
+    tmdb.overview = tmdb.overview.or(xtream.overview);
+    tmdb.poster_url = tmdb.poster_url.or(xtream.poster_url);
+    tmdb.backdrop_url = tmdb.backdrop_url.or(xtream.backdrop_url);
+    if tmdb.trailer_key.is_none() {
+        tmdb.trailer_key = xtream.trailer_key;
+        tmdb.trailer_site = xtream.trailer_site;
+    }
+    tmdb.runtime = tmdb.runtime.or(xtream.runtime);
+    tmdb.year = tmdb.year.or(xtream.year);
+    tmdb
+}
+
 pub async fn get_movie_metadata(
     channel_id: i64,
     refresh: Option<bool>,
@@ -1017,7 +1145,14 @@ pub async fn get_movie_metadata(
         anyhow::bail!("Channel {channel_id} is not a movie");
     }
     let channel_id = channel.id.context("no channel id")?;
-    let tmdb_language = map_tmdb_language(language.as_deref());
+    let settings = settings::get_settings().ok();
+    let tmdb_language = resolve_tmdb_language(
+        settings.as_ref().and_then(|s| s.tmdb_language.as_deref()),
+        language.as_deref(),
+    );
+    let api_key = settings
+        .and_then(|s| s.tmdb_api_key)
+        .filter(|k| !k.trim().is_empty());
 
     // 1. Cache.
     if !refresh.unwrap_or(false) {
@@ -1026,7 +1161,7 @@ pub async fn get_movie_metadata(
                 .fetched_at
                 .map(|ts| chrono::Utc::now().timestamp() - ts < CACHE_TTL_SECONDS)
                 .unwrap_or(false);
-            if fresh {
+            if fresh && cache_matches_language(&stored, &tmdb_language, api_key.is_some()) {
                 // Le cache peut venir d'une autre version du même film.
                 let mut metadata = stored_to_movie_metadata(&stored, &channel);
                 metadata.channel_id = channel_id;
@@ -1042,7 +1177,25 @@ pub async fn get_movie_metadata(
         if let Ok(source) = sql::get_source_from_id(source_id) {
             if source.source_type == source_type::XTREAM {
                 match fetch_xtream_vod_info(&source, &channel).await {
-                    Ok(Some(stored)) => {
+                    Ok(Some(mut stored)) => {
+                        // Le panel donne souvent l'id TMDB : la fiche est alors
+                        // reprise de TMDB dans la langue choisie (correspondance
+                        // exacte, sans recherche). Sinon, fiche du fournisseur.
+                        if let (Some(api_key), Some(id)) = (api_key.as_deref(), stored.tmdb_id) {
+                            match tmdb_movie_details(&client, api_key, id, &tmdb_language).await {
+                                Ok(Some(details)) => {
+                                    stored = merge_xtream_into_tmdb(
+                                        tmdb_extract(details),
+                                        stored,
+                                        &tmdb_language,
+                                    );
+                                }
+                                Ok(None) => {}
+                                Err(e) => log::log(format!(
+                                    "TMDB details (xtream tmdb_id {id}) failed for channel {channel_id}: {e:?}"
+                                )),
+                            }
+                        }
                         let _ = sql::upsert_movie_metadata(&stored);
                         return Ok(stored_to_movie_metadata(&stored, &channel));
                     }
@@ -1061,10 +1214,6 @@ pub async fn get_movie_metadata(
         "[metadata] channel {channel_id}: {:?} -> query {:?}, year {:?}",
         channel.name, cleaned.title, cleaned.year
     );
-    let api_key = settings::get_settings()
-        .ok()
-        .and_then(|s| s.tmdb_api_key)
-        .filter(|k| !k.trim().is_empty());
     if let Some(api_key) = api_key {
         let poster = tmdb_poster_path(channel.image.as_deref());
         match tmdb_search_movie(
@@ -1081,6 +1230,7 @@ pub async fn get_movie_metadata(
                 Ok(Some(details)) => {
                     let mut stored = tmdb_extract(details);
                     stored.channel_id = channel_id;
+                    stored.language = Some(tmdb_language.clone());
                     stored.cast_json = serde_json::to_string(
                         &stored_to_movie_metadata(&stored, &channel).cast,
                     )
@@ -1244,6 +1394,24 @@ mod tests {
     }
 
     #[test]
+    fn category_names_are_split_and_cleaned() {
+        let p = |s| parse_category_name(s);
+        assert_eq!(p("[FR] RECEMENT AJOUTER"), (Some("FR".into()), "Recement Ajouter".into()));
+        assert_eq!(p("[MULTI-LANG] TOP 2026"), (Some("MULTI".into()), "Top 2026".into()));
+        assert_eq!(p("EU | SPAIN SPORTS"), (Some("EU".into()), "Spain Sports".into()));
+        assert_eq!(p("AM | USA HULU"), (Some("AM".into()), "USA Hulu".into()));
+        assert_eq!(p("24/7 | ENGLISH"), (Some("24/7".into()), "English".into()));
+        assert_eq!(p("[IT] ANIMAZIONE / ANIME"), (Some("IT".into()), "Animazione / Anime".into()));
+        assert_eq!(
+            p("[MULTI-LANG] MOVIES SINCE 2019 (4K&1080P)"),
+            (Some("MULTI".into()), "Movies Since 2019 (4K&1080P)".into())
+        );
+        assert_eq!(p("EU | GREECE ΑΘΛΗΤΙΚΑ"), (Some("EU".into()), "Greece Αθλητικα".into()));
+        assert_eq!(p("Action Movies"), (None, "Action Movies".into()));
+        assert_eq!(p("SCI-FI"), (None, "Sci-Fi".into()));
+    }
+
+    #[test]
     fn display_name_is_readable() {
         assert_eq!(display_name("FR| Jumanji (1995) [MULTI-SUB]"), "Jumanji (1995)");
         assert_eq!(display_name("EN| Ocean's Eleven 4K"), "Ocean's Eleven");
@@ -1359,6 +1527,35 @@ mod tests {
         assert_eq!(map_tmdb_language(Some("en-US")), "en");
         assert_eq!(map_tmdb_language(Some("xx")), "en");
         assert_eq!(map_tmdb_language(None), "en");
+        assert_eq!(resolve_tmdb_language(Some("fr"), Some("en-US")), "fr");
+        assert_eq!(resolve_tmdb_language(Some("auto"), Some("de-DE")), "de");
+        assert_eq!(resolve_tmdb_language(None, Some("es")), "es");
+        assert_eq!(resolve_tmdb_language(Some(""), None), "en");
+    }
+
+    #[test]
+    fn cache_respects_language() {
+        let mut stored = xtream_info_to_metadata(
+            &serde_json::json!({ "plot": "p", "tmdb_id": "42" }),
+            &test_channel(),
+            None,
+            None,
+            None,
+        )
+        .unwrap();
+        // Fiche Xtream avec id TMDB : localisable seulement si une clé existe.
+        assert!(cache_matches_language(&stored, "fr", false));
+        assert!(!cache_matches_language(&stored, "fr", true));
+        stored.tmdb_id = None;
+        assert!(cache_matches_language(&stored, "fr", true));
+        // Fiche TMDB : uniquement dans sa langue.
+        stored.source = "tmdb".to_string();
+        stored.language = Some("en".to_string());
+        assert!(cache_matches_language(&stored, "en", true));
+        assert!(!cache_matches_language(&stored, "fr", true));
+        // Ancienne fiche TMDB sans langue : refaite.
+        stored.language = None;
+        assert!(!cache_matches_language(&stored, "en", true));
     }
 
     #[test]
@@ -1433,6 +1630,7 @@ mod tests {
             variant_count: None,
             variant_label: None,
             display_name: None,
+            watch_ratio: None,
         }
     }
 
@@ -1459,6 +1657,7 @@ mod tests {
             variant_count: None,
             variant_label: None,
             display_name: None,
+            watch_ratio: None,
         };
         assert!(xtream_info_to_metadata(&info, &channel, None, None, None).is_none());
         let info = serde_json::json!({"name": "Some Movie", "plot": "A plot."});

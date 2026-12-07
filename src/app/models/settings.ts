@@ -13,6 +13,8 @@ export class Settings {
   always_ask_save?: boolean;
   enable_gpu?: boolean;
   tmdb_api_key?: string;
+  /** TMDB metadata language ("en", "fr"…); "auto" or unset = system language. */
+  tmdb_language?: string;
   /** General setting: show livestreams (default true). */
   enable_livestreams?: boolean;
   /** General setting: show movies/VODs (default true). */

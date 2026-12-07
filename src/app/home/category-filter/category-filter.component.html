@@ -1,0 +1,59 @@
+<div class="category-filter">
+  <!-- Langue / région (préfixe des catégories du fournisseur) -->
+  <div ngbDropdown class="filter-dropdown" placement="bottom-start">
+    <button type="button" ngbDropdownToggle class="filter-select" [class.active]="language">
+      <span class="filter-select-label">Language</span>
+      <span class="filter-select-value">{{ languageLabel(language) }}</span>
+    </button>
+    <div ngbDropdownMenu class="filter-menu">
+      <button ngbDropdownItem type="button" [class.selected]="!language" (click)="selectLanguage(undefined)">
+        All languages
+      </button>
+      <div class="dropdown-divider"></div>
+      <div class="menu-scroll">
+        <button ngbDropdownItem type="button" *ngFor="let option of languages"
+          [class.selected]="option.code == language" (click)="selectLanguage(option.code)">
+          <span class="lang-badge">{{ option.code }}</span>
+          <span class="item-name">{{ option.label }}</span>
+          <span class="item-count">{{ option.categories }}</span>
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Catégorie : saisie pour filtrer la liste, Entrée = première correspondance -->
+  <div ngbDropdown #categoryDropdown="ngbDropdown" class="filter-dropdown" placement="bottom-start"
+    autoClose="outside" (openChange)="onCategoryOpen($event)">
+    <button type="button" ngbDropdownToggle class="filter-select" [class.active]="groupId != undefined">
+      <span class="filter-select-label">Category</span>
+      <span class="filter-select-value">
+        <span class="lang-badge" *ngIf="selectedCategory?.language && !language">{{ selectedCategory?.language }}</span>
+        {{ selectedCategory?.display_name ?? "All" }}
+      </span>
+    </button>
+    <div ngbDropdownMenu class="filter-menu category-menu">
+      <input #categorySearch type="text" class="form-control menu-search" autocomplete="off"
+        placeholder="Type a category…" [(ngModel)]="text" (keydown)="onSearchKey($event)" />
+      <div class="menu-scroll">
+        <button ngbDropdownItem type="button" [class.selected]="groupId == undefined" (click)="selectGroup(undefined)">
+          All categories
+        </button>
+        <button ngbDropdownItem type="button" *ngFor="let category of filtered"
+          [class.selected]="category.id == groupId" [title]="category.name" (click)="selectGroup(category.id)">
+          <span class="lang-badge" *ngIf="category.language">{{ category.language }}</span>
+          <span class="item-name">{{ category.display_name }}</span>
+          <span class="item-count">{{ category.count }}</span>
+        </button>
+        <div class="menu-empty" *ngIf="filtered.length == 0">No category matches “{{ text }}”</div>
+      </div>
+    </div>
+  </div>
+
+  <button type="button" class="filter-clear" *ngIf="language || groupId != undefined" (click)="clear()"
+    title="Clear language and category">
+    <svg viewBox="0 0 24 24" fill="currentColor">
+      <path d="M19,6.41L17.59,5L12,10.59L6.41,5L5,6.41L10.59,12L5,17.59L6.41,19L12,13.41L17.59,19L19,17.59L13.41,12L19,6.41Z" />
+    </svg>
+    Clear
+  </button>
+</div>

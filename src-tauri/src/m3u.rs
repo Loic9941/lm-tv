@@ -292,6 +292,7 @@ fn get_channel_from_lines(
         variant_count: None,
         variant_label: None,
         display_name: None,
+        watch_ratio: None,
     };
     Ok(channel)
 }

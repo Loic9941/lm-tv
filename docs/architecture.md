@@ -26,6 +26,7 @@ commandes Tauri (`invoke("nom_commande", {...})`).
 | `sql.rs` | Schéma, migrations, toutes les requêtes. ~2000 lignes : search, favoris, historique, groupes, sources, EPG, métadonnées, progression |
 | `m3u.rs` | Import M3U/M3U8 (fichier ou lien). Classification film = URL `.mp4`/`.mkv` |
 | `xtream.rs` | Import Xtream (live, VOD, séries), `get_episodes`, `build_xtream_url` |
+| `recommend.rs` | Suggestions de films (carrousel de l'accueil, rangée « Recommended for You ») : profil langue/catégorie/genres, score, tirage pondéré. Voir [`recommendations.md`](recommendations.md) |
 | `metadata.rs` | Fiche film : nettoyage du nom, résolution Xtream `get_vod_info` → TMDB, cache 30 j. Voir [`movie-details/`](movie-details/README.md) |
 | `mpv.rs` | Lancement de mpv (`play`, `play_trailer`, `cancel_play`), arguments, sondage IPC de la progression |
 | `restream.rs` | Restream ffmpeg + serveur HTTP local, `watch_self`, partage |
@@ -52,7 +53,9 @@ Toutes déclarées dans `lib.rs` (`generate_handler!`). Groupes principaux :
 - **Navigation / recherche** : `search`, `get_episodes`, `get_channel_by_id`, `group_auto_complete`, `group_exists`, `group_not_empty`, `channel_exists`.
 - **Actions sur canaux** : `favorite_channel`, `unfavorite_channel`, `hide_channel`, `hide_group`, `bulk_update`, `add_last_watched`, `remove_from_history`, `clear_history`, `backup_favs`, `restore_favs`.
 - **Lecture** : `play` (`channel, record, recordPath, startFromSec?`), `cancel_play`, `play_trailer`, `download`, `abort_download`.
+- **Filtres de l'accueil** : `get_categories` (`filters`) → `Category[]` ; `search` accepte `filters.language`.
 - **Fiche film** : `get_movie_metadata` (`channelId, refresh?, language?`), `get_watch_progress` (`channelId`), `get_movie_variants` (`channelId`).
+- **Suggestions** : `get_recommendations` (`sourceIds, limit, language?`).
 - **Personnalisé / partage** : `add_custom_channel`, `edit_custom_channel`, `delete_custom_channel`, `get_custom_channel_extra_data`, `add_custom_group`, `edit_custom_group`, `delete_custom_group`, `add_custom_source`, `share_custom_*`, `import`.
 - **EPG** : `get_epg`, `add_epg`, `remove_epg`, `get_epg_ids`, `on_start_check_epg`.
 - **Restream** : `start_restream`, `stop_restream`, `watch_self`, `get_network_info`, `share_restream`.
@@ -75,7 +78,7 @@ Fichier : `<data_dir>/db.sqlite` où `data_dir` = `ProjectDirs("dev","fredol","o
 | `channel_http_headers` | `id` | referrer / user-agent / origin par canal |
 | `epg` | — | notifications programmées |
 | `settings` | `key` | clé/valeur |
-| `movie_metadata` | `channel_id` | cache fiche film (migration n°9) |
+| `movie_metadata` | `channel_id` | cache fiche film (migration n°9) ; `language` (migration n°14, langue TMDB de la fiche) |
 | `watch_progress` | `channel_id` | position/durée de lecture d’un film (migration n°10) ; la migration n°11 nettoie les deux tables |
 
 **Points d'attention**
@@ -123,11 +126,59 @@ test : 50 898 entrées → 16 156 films, environ 40 % de cartes en moins.
 - Performance : ne pas remplacer le `NOT EXISTS` par `ROW_NUMBER()`, qui demande environ
   1 s sur une recherche large au lieu de moins de 1 ms.
 
+### 3.2 Catégories : filtres Langue et Catégorie
+
+Les filtres sont **dans la topbar**, entre la marque et les icônes : puces de type, Langue,
+Catégorie, puis la recherche (toujours ouverte). Ils sont masqués via `[hidden]`, et non
+`*ngIf`, dans la vue Hidden : `#search` est abonné une seule fois au démarrage. Dans une
+série, seule la recherche reste. Une croix (`.search-clear`, `resetSearch()`) apparaît
+dans le champ dès qu'il contient du texte : elle vide la recherche et recharge la vue,
+comme Échap.
+
+L'onglet **Categories** a disparu. Deux menus de la barre de filtres le remplacent
+(`home/category-filter/`) :
+- **Language** : préfixe des catégories du fournisseur. `metadata::parse_category_name`
+  le sépare du nom (`[FR] RECEMENT AJOUTER` → `FR` + « Recement Ajouter », `EU | SPAIN
+  SPORTS` → `EU` + « Spain Sports », `[MULTI-LANG] …` → `MULTI`). Le nom est remis en
+  casse normale s'il est tout en majuscules, en gardant les sigles (`CATEGORY_ACRONYMS`) ;
+- **Category** : une saisie filtre la liste (casse et accents ignorés), Entrée choisit la
+  première. Ctrl+S ouvre le menu. Badge de langue et nombre de cartes.
+
+Backend :
+- `get_categories` renvoie les catégories non masquées ayant au moins une carte pour les
+  types de média courants (environ 0,1 s sur 170 000 canaux).
+- `filters.language` devient `group_id IN (…)` (ids calculés en Rust, inlinés), appliqué
+  aussi au dédoublonnage des versions (la version de la langue choisie est affichée) et à
+  `bulk_update` (« Hide all » ne touche que cette langue). Ignoré si une catégorie est
+  choisie.
+- Les tuiles de catégorie (vue Hidden) affichent le nom nettoyé (`row_to_group`).
+
+Frontend :
+- la catégorie choisie (`selectedCategory`) suit l'utilisateur d'un onglet à l'autre ;
+- un filtre actif masque le carrousel et les rangées (la grille reste) ;
+- **carrousel** (`hero-banner/`) et **Recommended for You** : films suggérés par
+  `get_recommendations`, voir [`recommendations.md`](recommendations.md) ;
+- **Continue Watching** : `get_continue_watching` (`sql::continue_watching`), films avec
+  une progression entre `MIN_CONTINUE_SEC` (60 s) et `FINISHED_RATIO` (95 %), du plus
+  récent au plus ancien, une carte par film. `Channel.watch_ratio` alimente la barre
+  d'avancement de la carte ;
+- **History** ne garde que les vrais films **terminés** (`history_finished_condition`,
+  appliquée aussi au dédoublonnage des versions). Live et épisodes n'ont pas de
+  progression et y restent. Un film commencé moins d'une minute n'apparaît nulle part ;
+- les onglets **History** et **Favorites** ont disparu : ce sont les rangées « History » et
+  « Favorites » de l'Accueil (36 éléments chacune ; « Remove » / « Unfavorite » au clic
+  droit ; Ctrl+D et Ctrl+R y amènent via `jumpToRow`, en vidant recherche et filtres). Les cartes des rangées ont des IDs
+  `tile-N` décalés de `ROW_TILE_OFFSET`. Au clavier, Bas depuis la dernière rangée entre
+  dans la grille (`browseInGrid`) et Haut depuis sa première ligne y revient.
+  Le réglage « Default view » est retiré : une ancienne valeur (History, Favorites,
+  Categories) est lue comme Accueil ;
+- `default_view = Categories` (ancien réglage) est lu comme Accueil.
+
 ## 4. Frontend Angular (`src/app/`)
 
 | Route | Composant | Rôle |
 |---|---|---|
-| `/` | `home/` | Accueil : header sticky, mode *browse* (hero + rangées) ou grille, recherche, filtres, tri, navigation clavier par zones (`FocusArea`) |
+| `/` | `home/` | Accueil : header sticky, plus d'onglets (la marque « LM TV » ramène à l'accueil, l'icône œil barré à côté de l'engrenage bascule la vue **Hidden**, seul élément de la zone clavier ViewMode), recherche, filtres, tri, navigation clavier par zones (`FocusArea`). Sans recherche ni filtre : carrousel de films suggérés (cliquable, Gauche/Droite au clavier) + rangées horizontales **Continue Watching**, **Recommended for You**, **Favorites** et **History**, puis la grille du catalogue (« All ») |
 | `/setup` | `setup/` | Ajout de source |
 | `/settings` | `settings/` | Réglages + tuiles par source |
 | `/movie/:id` | `movie-details/` | Fiche film |

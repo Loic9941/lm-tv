@@ -1,9 +1,54 @@
-<div class="hero-banner" aria-hidden="true" *ngIf="channel">
-  <div class="hero-visual" *ngIf="channel.image && showImage">
-    <img class="hero-image" src="{{ channel.image }}" (error)="onImageError()" />
+<!-- Carrousel « en vedette » : un calque par film (fondu enchaîné), le contenu
+     textuel suit le film courant. La bannière entière ouvre la fiche. -->
+<section class="hero-banner" #banner id="hero-banner" tabindex="-1" *ngIf="current as item"
+  role="region" aria-roledescription="carousel" aria-label="Featured movies"
+  (click)="openDetails()" (keydown.enter)="openDetails()"
+  (mouseenter)="pause(true)" (mouseleave)="pause(false)" (focus)="pause(true)" (blur)="pause(false)">
+  <div class="hero-slide" *ngFor="let slide of items; let i = index" [class.active]="i == index"
+    [attr.aria-hidden]="i != index">
+    <img class="hero-backdrop" *ngIf="backdrop(slide) as url" [src]="url" alt=""
+      (error)="onImageError(url)" />
+    <!-- Sans backdrop : l'affiche floutée sert de fond -->
+    <img class="hero-backdrop blurred" *ngIf="!backdrop(slide) && poster(slide) as url" [src]="url" alt="" />
+    <img class="hero-poster" *ngIf="poster(slide) as url" [src]="url" alt="" (error)="onImageError(url)" />
   </div>
   <div class="hero-scrim"></div>
+
   <div class="hero-content">
-    <h1 class="hero-title">{{ channel.name }}</h1>
+    <span class="hero-kicker">Recommended for you</span>
+    <h1 class="hero-title">{{ title(item) }}</h1>
+    <div class="hero-details" *ngIf="details(item) as line">{{ line }}</div>
+    <p class="hero-overview" *ngIf="item.metadata.overview">{{ item.metadata.overview }}</p>
+    <div class="hero-actions">
+      <button type="button" class="btn btn-primary hero-play" tabindex="-1" (click)="play($event)"
+        [disabled]="starting">
+        <svg fill="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M8,5.14V19.14L19,12.14L8,5.14Z" />
+        </svg>
+        Play
+      </button>
+      <button type="button" class="btn btn-outline-light hero-info" tabindex="-1"
+        (click)="$event.stopPropagation(); openDetails()">
+        <svg fill="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M11,9H13V7H11M12,20C7.59,20 4,16.41 4,12C4,7.59 7.59,4 12,4C16.41,4 20,7.59 20,12C20,16.41 16.41,20 12,20M12,2A10,10 0 0,0 2,12A10,10 0 0,0 12,22A10,10 0 0,0 22,12A10,10 0 0,0 12,2M11,17H13V11H11V17Z" />
+        </svg>
+        More info
+      </button>
+    </div>
   </div>
-</div>
+
+  <ng-container *ngIf="items.length > 1">
+    <button type="button" class="hero-arrow prev" tabindex="-1" aria-label="Previous"
+      (click)="onArrowClick($event, -1)">
+      <svg fill="currentColor" viewBox="0 0 24 24"><path d="M15.41,16.58L10.83,12L15.41,7.41L14,6L8,12L14,18L15.41,16.58Z" /></svg>
+    </button>
+    <button type="button" class="hero-arrow next" tabindex="-1" aria-label="Next"
+      (click)="onArrowClick($event, 1)">
+      <svg fill="currentColor" viewBox="0 0 24 24"><path d="M8.59,16.58L13.17,12L8.59,7.41L10,6L16,12L10,18L8.59,16.58Z" /></svg>
+    </button>
+    <div class="hero-dots">
+      <button type="button" *ngFor="let slide of items; let i = index" class="hero-dot" tabindex="-1"
+        [class.active]="i == index" [attr.aria-label]="title(slide)" (click)="onDotClick($event, i)"></button>
+    </div>
+  </ng-container>
+</section>

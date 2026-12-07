@@ -21,6 +21,8 @@ import { MemoryService } from "../memory.service";
 import { Channel } from "../models/channel";
 import { ViewMode } from "../models/viewMode";
 import { MediaType, isPosterType } from "../models/mediaType";
+import { Category } from "../models/category";
+import { CategoryFilterComponent } from "./category-filter/category-filter.component";
 import { ToastrService } from "ngx-toastr";
 import { FocusArea, FocusAreaPrefix } from "../models/focusArea";
 import { invoke } from "@tauri-apps/api/core";
@@ -40,6 +42,8 @@ import { isInputFocused } from "../utils";
 import { Node } from "../models/node";
 import { NodeType } from "../models/nodeType";
 import { Stack } from "../models/stack";
+import { MovieMetadata } from "../models/movieMetadata";
+import { HeroBannerComponent, HeroItem } from "./hero-banner/hero-banner.component";
 
 import { BulkActionType } from '../models/bulkActionType';
 
@@ -91,6 +95,11 @@ export class HomeComponent implements AfterViewInit, OnDestroy {
   bulkActionType = BulkActionType;
   readonly mediaTypeEnum = MediaType;
   @ViewChild("search") search!: ElementRef;
+  @ViewChild(CategoryFilterComponent) categoryFilter?: CategoryFilterComponent;
+  /** Catégories du filtre (sources et types de média courants). */
+  categories: Category[] = [];
+  /** Catégorie choisie dans le filtre (≠ group_id d'un node ouvert depuis une tuile). */
+  selectedCategory?: number;
   /** Grille des tuiles (#channelsGrid) : mesurée par gridColumns(). */
   @ViewChild("channelsGrid", { static: false }) channelsGrid?: ElementRef<HTMLElement>;
   shortcuts: ShortcutInput[] = [];
@@ -120,13 +129,31 @@ export class HomeComponent implements AfterViewInit, OnDestroy {
   // Fond opaque de la topbar sticky dès que le contenu passe dessous (phase 3)
   scrolled = false;
 
-  // —— Mode browse « style Netflix » (phase 4) : hero décoratif + rangées ——
+  // —— Mode browse « style Netflix » (phase 4) : carrousel + rangées ——
   browseRows: BrowseRow[] = [];
-  heroChannel: Channel | null = null;
-  /** Position du focus clavier dans les rangées (zone Tiles du browse). */
+  /** Films du carrousel (voir docs/recommendations.md). */
+  heroItems: HeroItem[] = [];
+  @ViewChild(HeroBannerComponent) heroBanner?: HeroBannerComponent;
+  /** Suggestions, calculées une fois par visite de l'accueil (null : à charger). */
+  private recommendations: Channel[] | null = null;
+  /** Sources/types pour lesquels `recommendations` a été calculé. */
+  private recommendationsKey = "";
+  /** Taille de la rangée « Recommended for You ». */
+  readonly RECOMMENDED_SIZE = 30;
+  /** Films du carrousel, et candidats dont la fiche est demandée pour y arriver. */
+  readonly HERO_SIZE = 6;
+  readonly HERO_CANDIDATES = 10;
+  /**
+   * Position du focus clavier dans le browse (zone Tiles) : `row` -1 désigne
+   * le carrousel, 0..n les rangées.
+   */
   browseFocus = { row: 0, col: 0 };
+  /** Accueil : vrai quand le focus clavier est dans la grille sous les rangées. */
+  browseInGrid = false;
+  /** Décalage des IDs `tile-N` des rangées, pour ne pas croiser ceux de la grille. */
+  readonly ROW_TILE_OFFSET = 100000;
   /** Nombre maximal de cartes par rangée (limite client pour la perf). */
-  readonly BROWSE_ROW_SIZE = 24;
+  readonly BROWSE_ROW_SIZE = 36;
 
   scrollToTop() {
     window.scrollTo({ top: 0, behavior: "smooth" });
@@ -187,7 +214,14 @@ export class HomeComponent implements AfterViewInit, OnDestroy {
           this.chkMovie = this.moviesEnabled;
           this.filters = {
             source_ids: Array.from(this.memory.Sources.keys()),
-            view_type: settings.default_view ?? ViewMode.All,
+            // L'onglet Categories n'existe plus (remplacé par le filtre Category).
+            view_type:
+              settings.default_view == undefined ||
+              settings.default_view == ViewMode.Categories ||
+              settings.default_view == ViewMode.History ||
+              settings.default_view == ViewMode.Favorites
+                ? ViewMode.All
+                : settings.default_view,
             media_types: [MediaType.livestream, MediaType.movie, MediaType.serie].filter((t) =>
               this.isMediaTypeEnabled(t),
             ),
@@ -209,6 +243,8 @@ export class HomeComponent implements AfterViewInit, OnDestroy {
               ...this.filters,
               ...context,
               media_types: context.media_types.filter((t) => this.isMediaTypeEnabled(t)),
+              // Onglets Categories / History / Favorites supprimés : retour sur l'Accueil.
+              view_type: context.view_type == ViewMode.Hidden ? ViewMode.Hidden : ViewMode.All,
               page: 1,
             };
             this.memory.currentFilters = this.filters;
@@ -216,8 +252,10 @@ export class HomeComponent implements AfterViewInit, OnDestroy {
             this.chkSerie = this.filters.media_types.includes(MediaType.serie);
             this.chkLiveStream = this.filters.media_types.includes(MediaType.livestream);
             this.restoreSearch = this.filters.query;
+            this.selectedCategory = this.filters.group_id;
           }
           this.ensureSingleTypeSelected();
+          this.loadCategories();
           if (settings.refresh_on_start === true && !sessionStorage.getItem("refreshedOnStart")) {
             sessionStorage.setItem("refreshedOnStart", "true");
             this.refreshOnStart().then((_) => _);
@@ -321,6 +359,14 @@ export class HomeComponent implements AfterViewInit, OnDestroy {
     this.filters!.query = "";
   }
 
+  /** Croix du champ de recherche : vide la recherche, recharge, garde le focus. */
+  async resetSearch() {
+    this.clearSearch();
+    this.search.nativeElement.focus();
+    await this.load();
+    this.refreshBrowseIfActive();
+  }
+
   async loadMore() {
     this.load(true);
   }
@@ -361,8 +407,6 @@ export class HomeComponent implements AfterViewInit, OnDestroy {
 
   async checkScrollEnd() {
     if (this.reachedMax === true || this.loading === true) return;
-    // Pas d'infinite scroll en mode browse (les rangées sont bornées)
-    if (this.isBrowseMode()) return;
     const scrollHeight = document.documentElement.scrollHeight;
     const scrollTop = window.scrollY || document.documentElement.scrollTop;
     const clientHeight = window.innerHeight || document.documentElement.clientHeight;
@@ -432,20 +476,22 @@ export class HomeComponent implements AfterViewInit, OnDestroy {
       {
         key: ["ctrl + s", "cmd + s"],
         label: "Switching modes",
-        description: "Selects the categories view",
-        command: async (_) => await this.switchMode(this.viewModeEnum.Categories),
+        description: "Opens the category filter (type to search)",
+        preventDefault: true,
+        allowIn: [AllowIn.Input],
+        command: async (_) => this.categoryFilter?.openCategories(),
       },
       {
         key: ["ctrl + d", "cmd + d"],
         label: "Switching modes",
-        description: "Selects the history view",
-        command: async (_) => await this.switchMode(this.viewModeEnum.History),
+        description: "Jumps to the history row of the home page",
+        command: async (_) => await this.jumpToRow("history"),
       },
       {
         key: ["ctrl + r", "cmd + r"],
         label: "Switching modes",
-        description: "Selects the favorites view",
-        command: async (_) => await this.switchMode(this.viewModeEnum.Favorites),
+        description: "Jumps to the favorites row of the home page",
+        command: async (_) => await this.jumpToRow("favorites"),
       },
       {
         key: "ctrl + q",
@@ -520,6 +566,7 @@ export class HomeComponent implements AfterViewInit, OnDestroy {
     let index = this.filters!.media_types.indexOf(mediaType);
     if (index == -1) this.filters!.media_types.push(mediaType);
     else this.filters!.media_types.splice(index, 1);
+    this.loadCategories();
     this.load();
     this.refreshBrowseIfActive();
   }
@@ -528,16 +575,59 @@ export class HomeComponent implements AfterViewInit, OnDestroy {
     return !this.filters?.series_id;
   }
 
+  /** Liste du filtre Category (non bloquant). */
+  async loadCategories() {
+    if (!this.filters) return;
+    try {
+      this.categories = await invoke("get_categories", { filters: { ...this.filters, page: 1 } });
+    } catch (e) {
+      console.error(e);
+      this.categories = [];
+    }
+    // Catégorie choisie devenue vide (type de média décoché) : on la retire.
+    if (this.selectedCategory != undefined && !this.categories.some((c) => c.id == this.selectedCategory)) {
+      await this.onGroupChange(undefined);
+    }
+  }
+
+  async onLanguageChange(language?: string) {
+    this.filters!.language = language;
+    // Une catégorie d'une autre langue n'a plus de sens.
+    const current = this.categories.find((c) => c.id == this.selectedCategory);
+    if (language && current && current.language != language) {
+      this.selectedCategory = undefined;
+      this.filters!.group_id = undefined;
+    }
+    await this.applyCategoryFilters();
+  }
+
+  async onGroupChange(groupId?: number) {
+    this.selectedCategory = groupId;
+    this.filters!.group_id = groupId;
+    await this.applyCategoryFilters();
+  }
+
+  private async applyCategoryFilters() {
+    this.focus = 0;
+    await this.load();
+    this.refreshBrowseIfActive();
+  }
+
   async switchMode(viewMode: ViewMode) {
     if (viewMode == this.filters?.view_type) return;
     this.filters!.series_id = undefined;
-    this.filters!.group_id = undefined;
+    // Le filtre Category suit l'utilisateur d'un onglet à l'autre.
+    this.filters!.group_id = this.selectedCategory;
     this.filters!.view_type = viewMode;
     this.filters!.season = undefined;
     this.clearSearch();
     this.nodeStack.clear();
     await this.load();
     this.refreshBrowseIfActive();
+  }
+
+  categoryFilterFocused(): boolean {
+    return !!document.activeElement?.closest("app-category-filter");
   }
 
   searchFocused(): boolean {
@@ -591,7 +681,7 @@ export class HomeComponent implements AfterViewInit, OnDestroy {
 
   async goBack() {
     var node = this.nodeStack.pop();
-    if (node.type == NodeType.Category) this.filters!.group_id = undefined;
+    if (node.type == NodeType.Category) this.filters!.group_id = this.selectedCategory;
     else if (node.type == NodeType.Series) {
       this.filters!.series_id = undefined;
       this.filters!.source_ids = Array.from(this.memory.Sources.keys());
@@ -613,31 +703,15 @@ export class HomeComponent implements AfterViewInit, OnDestroy {
   }
 
   async nav(key: string) {
-    if (this.searchFocused()) return;
+    if (this.searchFocused() || this.categoryFilterFocused()) return;
     if (this.memory.currentContextMenu?.menuOpen || this.memory.ModalRef) {
       return;
     }
-    // Mode browse : navigation par rangées (zone Tiles)
-    if (this.isBrowseMode()) {
-      if (this.focusArea == FocusArea.Tiles) {
-        this.navBrowse(key);
-        return;
-      }
-      if (this.focusArea == FocusArea.ViewMode) {
-        if (key == "ArrowDown" || key == "Tab") {
-          this.changeFocusArea(true);
-          return;
-        }
-        if (key == "ArrowUp" || key == "ShiftTab") {
-          this.changeFocusArea(false);
-          return;
-        }
-        // Gauche/droite : déplacement entre onglets (logique grille ci-dessous)
-      } else {
-        // Zone Filters masquée en browse : on réentre dans une zone voisine
-        this.changeFocusArea(key == "ArrowUp" || key == "ShiftTab" ? false : true);
-        return;
-      }
+    // Accueil : rangées (History, Favorites) puis grille ; Bas depuis la
+    // dernière rangée entre dans la grille, Haut depuis sa 1re ligne y revient.
+    if (this.hasBrowseContent() && this.focusArea == FocusArea.Tiles && !this.browseInGrid) {
+      this.navBrowse(key);
+      return;
     }
     let tmpFocus = 0;
     const columns = this.gridColumns();
@@ -659,11 +733,16 @@ export class HomeComponent implements AfterViewInit, OnDestroy {
     }
     let goOverSize = this.visibleFilterTypes().length - 1;
     tmpFocus += this.focus;
-    if (tmpFocus < 0) {
+    if (tmpFocus < 0 && this.focusArea == FocusArea.Tiles && this.hasBrowseContent()) {
+      this.browseInGrid = false;
+      // Dernière rangée, ou le carrousel s'il n'y a pas de rangée (-1).
+      this.browseFocus = { row: this.browseRows.length - 1, col: 0 };
+      this.focusRowTile();
+    } else if (tmpFocus < 0) {
       this.changeFocusArea(false);
     } else if (tmpFocus > goOverSize && this.focusArea == FocusArea.Filters) {
       this.changeFocusArea(true);
-    } else if (tmpFocus > 4 && this.focusArea == FocusArea.ViewMode) {
+    } else if (tmpFocus > this.LAST_TAB_INDEX && this.focusArea == FocusArea.ViewMode) {
       this.changeFocusArea(true);
     } else if (
       this.focusArea == FocusArea.Tiles &&
@@ -739,16 +818,76 @@ export class HomeComponent implements AfterViewInit, OnDestroy {
   // Mode browse « style Netflix » (phase 4) : hero + rangées horizontales
   // ==========================================================================
 
-  /** Onglet Accueil, aucune recherche, aucun node ouvert → hero + rangées. */
   /** Grille au format affiche (2:3) : seulement des films/séries à l'écran. */
   get posterGrid(): boolean {
     return this.channels.length > 0 && this.channels.every((c) => isPosterType(c));
   }
 
+  /** Zone clavier ViewMode : un seul élément, le bouton Hidden (viewMode-0). */
+  readonly LAST_TAB_INDEX = 0;
+
+  /** Icône « œil barré » : entre dans la vue Hidden ou revient à l'accueil. */
+  async toggleHidden() {
+    await this.switchMode(
+      this.filters?.view_type == ViewMode.Hidden ? ViewMode.All : ViewMode.Hidden,
+    );
+  }
+
+  /**
+   * Raccourcis Ctrl+D / Ctrl+R : Accueil sans recherche ni filtre, focus sur la
+   * rangée History ou Favorites (remplacent les anciens onglets).
+   */
+  async jumpToRow(key: "continue" | "history" | "favorites") {
+    if (this.filters!.view_type != ViewMode.All) await this.switchMode(ViewMode.All);
+    if (this.filters!.query) {
+      this.clearSearch();
+      await this.load();
+    }
+    if (this.filters!.language || this.filters!.group_id != undefined) {
+      this.filters!.language = undefined;
+      await this.onGroupChange(undefined);
+    }
+    await this.loadBrowse();
+    const row = this.browseRows.findIndex((r) => r.key == key);
+    if (row == -1) return;
+    this.focusArea = FocusArea.Tiles;
+    this.browseInGrid = false;
+    this.browseFocus = { row, col: 0 };
+    this.focusRowTile();
+    setTimeout(() => {
+      const id = `${FocusAreaPrefix[FocusArea.Tiles]}${this.ROW_TILE_OFFSET + this.rowStartIndex(row)}`;
+      document.getElementById(id)?.scrollIntoView({ block: "center", behavior: "smooth" });
+    }, 50);
+  }
+
+  /** Rangées affichées au-dessus de la grille de l'Accueil. */
+  hasBrowseRows(): boolean {
+    return this.isBrowseMode() && this.browseRows.length > 0;
+  }
+
+  /** Focus sur la carte `browseFocus` des rangées. */
+  private focusRowTile() {
+    if (this.browseFocus.row === -1) {
+      setTimeout(() => {
+        this.heroBanner?.focus();
+        window.scrollTo({ top: 0, behavior: "smooth" });
+      }, 0);
+      return;
+    }
+    const flatIndex =
+      this.ROW_TILE_OFFSET + this.rowStartIndex(this.browseFocus.row) + this.browseFocus.col;
+    setTimeout(() => {
+      document.getElementById(`${FocusAreaPrefix[FocusArea.Tiles]}${flatIndex}`)?.focus();
+    }, 0);
+  }
+
+  /** Onglet Accueil, sans recherche, filtre ni node ouvert → hero + rangées + grille. */
   isBrowseMode(): boolean {
     return (
       this.filters?.view_type == ViewMode.All &&
       !this.filters?.query &&
+      !this.filters?.language &&
+      this.filters?.group_id == undefined &&
       !this.nodeStack.hasNodes()
     );
   }
@@ -783,40 +922,125 @@ export class HomeComponent implements AfterViewInit, OnDestroy {
       page: 1,
     });
     try {
-      const [history, favorites] = (await Promise.all([
-        invoke("search", { filters: rowFilters(ViewMode.History) }),
+      const [continuing, favorites, history] = (await Promise.all([
+        invoke("get_continue_watching", { filters: rowFilters(ViewMode.All) }),
         invoke("search", { filters: rowFilters(ViewMode.Favorites) }),
+        invoke("search", { filters: rowFilters(ViewMode.History) }),
       ])) as Channel[][];
+      const recommended = await this.loadRecommendations();
+      // Ordre : en cours, suggestions, favoris, puis historique (films
+      // terminés, live, épisodes).
       const rows: BrowseRow[] = [];
-      if (history.length > 0)
+      if (continuing.length > 0)
         rows.push({
           key: "continue",
           title: "Continue Watching",
-          channels: history.slice(0, this.BROWSE_ROW_SIZE),
-          viewMode: ViewMode.History,
+          channels: continuing.slice(0, this.BROWSE_ROW_SIZE),
+          viewMode: ViewMode.All,
+        });
+      if (recommended.length > 0)
+        rows.push({
+          key: "recommended",
+          title: "Recommended for You",
+          channels: recommended,
+          viewMode: ViewMode.All,
         });
       if (favorites.length > 0)
         rows.push({
           key: "favorites",
-          title: "My Favorites",
+          title: "Favorites",
           channels: favorites.slice(0, this.BROWSE_ROW_SIZE),
           viewMode: ViewMode.Favorites,
         });
-      // TODO: Recommended for You — slot réservé, à activer plus tard en
-      // poussant une troisième entrée dans `rows`.
+      if (history.length > 0)
+        rows.push({
+          key: "history",
+          title: "History",
+          channels: history.slice(0, this.BROWSE_ROW_SIZE),
+          viewMode: ViewMode.History,
+        });
       this.browseRows = rows;
-      // Vedette : premier « Continue Watching », sinon premier favori,
-      // sinon premier canal chargé (vue Accueil) ; null → hero masqué.
-      this.heroChannel = rows[0]?.channels[0] ?? this.channels[0] ?? null;
       this.browseFocus = { row: 0, col: 0 };
     } catch (e) {
       this.error.handleError(e);
     }
   }
 
-  /** Navigation clavier/télécommande dans les rangées du browse. */
+  /**
+   * Suggestions de films (backend `get_recommendations`), calculées une fois
+   * par visite de l'accueil : les recharger à chaque rafraîchissement des
+   * rangées (favori, masquage…) remélangerait la rangée et le carrousel.
+   * Recalculées si les sources ou les types de média affichés changent.
+   */
+  private async loadRecommendations(): Promise<Channel[]> {
+    const filters = this.filters!;
+    if (!filters.media_types.includes(MediaType.movie)) {
+      this.heroItems = [];
+      return [];
+    }
+    const key = `${filters.source_ids.join(",")}|${filters.media_types.join(",")}`;
+    if (this.recommendations && this.recommendationsKey == key) return this.recommendations;
+    this.recommendationsKey = key;
+    try {
+      this.recommendations = (await invoke("get_recommendations", {
+        sourceIds: filters.source_ids,
+        limit: this.RECOMMENDED_SIZE,
+        language: navigator.language?.toLowerCase() ?? "en",
+      })) as Channel[];
+    } catch (e) {
+      this.recommendations = [];
+      this.error.handleError(e);
+    }
+    this.loadHero(this.recommendations);
+    return this.recommendations;
+  }
+
+  /**
+   * Carrousel : fiches des premiers films suggérés, demandées en parallèle
+   * (cache SQLite, sinon Xtream/TMDB). Les films avec backdrop passent en
+   * premier ; un film arrive dans le carrousel dès que sa fiche est connue.
+   */
+  private async loadHero(candidates: Channel[]) {
+    const key = this.recommendationsKey;
+    const language = navigator.language?.toLowerCase() ?? "en";
+    const withBackdrop: HeroItem[] = [];
+    const withoutBackdrop: HeroItem[] = [];
+    const publish = () => {
+      if (key != this.recommendationsKey) return;
+      this.heroItems = [...withBackdrop, ...withoutBackdrop].slice(0, this.HERO_SIZE);
+    };
+    this.heroItems = [];
+    await Promise.allSettled(
+      candidates.slice(0, this.HERO_CANDIDATES).map(async (channel) => {
+        const metadata = (await invoke("get_movie_metadata", {
+          channelId: channel.id,
+          language,
+        })) as MovieMetadata;
+        if (metadata.source == "none" && !channel.image) return;
+        const item = { channel, metadata };
+        if (metadata.backdrop_url) {
+          if (withBackdrop.length < this.HERO_SIZE) withBackdrop.push(item);
+        } else withoutBackdrop.push(item);
+        // Sans backdrop, on attend la fin pour ne pas les montrer en premier.
+        if (metadata.backdrop_url) publish();
+      }),
+    );
+    publish();
+  }
+
+  /** Accueil : carrousel ou rangées à parcourir au clavier avant la grille. */
+  hasBrowseContent(): boolean {
+    return this.isBrowseMode() && (this.browseRows.length > 0 || this.heroItems.length > 0);
+  }
+
+  /** Navigation clavier/télécommande dans le carrousel et les rangées du browse. */
   navBrowse(key: string) {
-    if (this.browseRows.length === 0) return;
+    const hasHero = this.heroItems.length > 0;
+    if (this.browseRows.length === 0 && !hasHero) return;
+    if (this.browseFocus.row === -1) {
+      this.navHero(key);
+      return;
+    }
     let rowDelta = 0;
     let colDelta = 0;
     switch (key) {
@@ -837,9 +1061,20 @@ export class HomeComponent implements AfterViewInit, OnDestroy {
       default:
         return;
     }
-    // Haut depuis la première rangée : retour vers la zone ViewMode
+    // Haut depuis la première rangée : carrousel, sinon zone au-dessus
     if (rowDelta === -1 && this.browseFocus.row === 0) {
-      this.changeFocusArea(false);
+      if (hasHero) {
+        this.browseFocus = { row: -1, col: 0 };
+        this.focusRowTile();
+      } else this.changeFocusArea(false);
+      return;
+    }
+    // Bas depuis la dernière rangée : entrée dans la grille du catalogue
+    if (rowDelta === 1 && this.browseFocus.row === this.browseRows.length - 1) {
+      if (this.channels.length == 0) return;
+      this.browseInGrid = true;
+      this.focus = 0;
+      setTimeout(() => document.getElementById(`${FocusAreaPrefix[FocusArea.Tiles]}0`)?.focus(), 0);
       return;
     }
     this.browseFocus.row = Math.min(
@@ -851,10 +1086,34 @@ export class HomeComponent implements AfterViewInit, OnDestroy {
       Math.max(this.browseFocus.col + colDelta, 0),
       row.channels.length - 1,
     );
-    const flatIndex = this.rowStartIndex(this.browseFocus.row) + this.browseFocus.col;
-    setTimeout(() => {
-      document.getElementById(`${FocusAreaPrefix[FocusArea.Tiles]}${flatIndex}`)?.focus();
-    }, 0);
+    this.focusRowTile();
+  }
+
+  /** Carrousel : Gauche/Droite changent de film, Haut sort, Bas descend. */
+  private navHero(key: string) {
+    switch (key) {
+      case "ShiftTab":
+      case "ArrowLeft":
+        this.heroBanner?.prev();
+        return;
+      case "Tab":
+      case "ArrowRight":
+        this.heroBanner?.next();
+        return;
+      case "ArrowUp":
+        this.changeFocusArea(false);
+        return;
+      case "ArrowDown":
+        if (this.browseRows.length > 0) {
+          this.browseFocus = { row: 0, col: 0 };
+          this.focusRowTile();
+        } else if (this.channels.length > 0) {
+          this.browseInGrid = true;
+          this.focus = 0;
+          setTimeout(() => document.getElementById(`${FocusAreaPrefix[FocusArea.Tiles]}0`)?.focus(), 0);
+        }
+        return;
+    }
   }
 
   /**
@@ -886,7 +1145,7 @@ export class HomeComponent implements AfterViewInit, OnDestroy {
     // Sauter la zone Filters si elle est masquée (série en cours, ou mode browse)
     if (
       this.focusArea == FocusArea.Filters &&
-      (!this.filtersVisible() || this.isBrowseMode() || !this.filterBarVisible())
+      (!this.filtersVisible() || !this.filterBarVisible())
     )
       this.focusArea += increment;
     if (this.focusArea < 0) this.focusArea = 0;
@@ -898,9 +1157,17 @@ export class HomeComponent implements AfterViewInit, OnDestroy {
       ? 0
       : this.focusArea == FocusArea.Filters
         ? this.visibleFilterTypes().length - 1
-        : 4;
+        : this.LAST_TAB_INDEX;
     // Entrée dans la zone tuiles par le haut : repartir du début des rangées
-    if (down && this.focusArea == FocusArea.Tiles) this.browseFocus = { row: 0, col: 0 };
+    if (down && this.focusArea == FocusArea.Tiles) {
+      // Entrée par le haut : le carrousel d'abord, puis les rangées.
+      this.browseFocus = { row: this.heroItems.length > 0 ? -1 : 0, col: 0 };
+      this.browseInGrid = false;
+      if (this.hasBrowseContent()) {
+        this.focusRowTile();
+        return;
+      }
+    }
     let id = FocusAreaPrefix[this.focusArea] + this.focus;
     document.getElementById(id)?.focus();
   }
@@ -908,6 +1175,8 @@ export class HomeComponent implements AfterViewInit, OnDestroy {
   //Temporary solution because the ng-keyboard-shortcuts library doesn't seem to support ESC
   @HostListener("document:keydown", ["$event"])
   onKeyDown(event: KeyboardEvent) {
+    // Menus Language / Category : Échap, Tab et la saisie leur appartiennent.
+    if (this.categoryFilterFocused()) return;
     if (
       event.key == "Escape" ||
       event.key == "BrowserBack" ||
@@ -927,6 +1196,12 @@ export class HomeComponent implements AfterViewInit, OnDestroy {
   selectFirstChannel() {
     this.focusArea = FocusArea.Tiles;
     this.focus = 0;
+    this.browseFocus = { row: 0, col: 0 };
+    this.browseInGrid = false;
+    if (this.hasBrowseRows()) {
+      this.focusRowTile();
+      return;
+    }
     (document.getElementById("first")?.firstChild as HTMLElement)?.focus();
   }
 

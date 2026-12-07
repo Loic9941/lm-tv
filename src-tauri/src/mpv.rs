@@ -46,7 +46,7 @@ const PROGRESS_POLL_INTERVAL: std::time::Duration = std::time::Duration::from_se
 /// Timeout par requête IPC : un socket bloqué ne doit jamais figer la tâche.
 const IPC_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(2);
 /// Seuil au delà duquel la lecture est considérée terminée (> 95 %).
-const FINISHED_RATIO: f64 = 0.95;
+pub const FINISHED_RATIO: f64 = 0.95;
 /// Compteur de lancements : rend le chemin du socket IPC unique par lecture.
 /// Deux lectures du même film ne doivent pas partager (ni supprimer) le même socket.
 static IPC_COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);

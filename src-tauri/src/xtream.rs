@@ -288,6 +288,7 @@ fn convert_xtream_live_to_channel(
         variant_count: None,
         variant_label: None,
         display_name: None,
+        watch_ratio: None,
     })
 }
 
@@ -516,6 +517,7 @@ fn episode_to_channel(
         variant_count: None,
         variant_label: None,
         display_name: None,
+        watch_ratio: None,
     })
 }
 

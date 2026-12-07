@@ -24,6 +24,11 @@
 }
 
 .brand {
+  appearance: none;
+  border: none;
+  background: none;
+  padding: 0;
+  cursor: pointer;
   font-family: var(--font-display);
   font-weight: 800;
   font-size: 1.4rem;
@@ -32,42 +37,37 @@
   white-space: nowrap;
 }
 
-/* Onglets de vue : liens textuels, soulignement 2px accent si actif */
-.view-tabs {
-  display: flex;
-  align-items: center;
-}
-
-.view-tab {
-  appearance: none;
-  background: none;
-  border: none;
-  border-bottom: 2px solid transparent;
-  border-radius: 2px;
-  padding: 0.4rem 0.1rem;
-  margin: 0 0.75rem;
-  font-family: var(--font-body);
-  font-size: 0.95rem;
+/* Titre de la vue courante (Hidden) à côté de la marque */
+.view-title {
+  margin-left: 1rem;
+  padding: 0.15rem 0.7rem;
+  border-radius: var(--radius-pill);
+  background-color: var(--surface);
+  color: var(--text);
+  font-size: 0.9rem;
   font-weight: 600;
-  color: var(--text-muted);
-  white-space: nowrap;
-  cursor: pointer;
-  transition: color 0.2s ease, border-color 0.2s ease;
 }
 
-.view-tab:hover {
-  color: var(--text);
+/* Bouton icône de la topbar (Hidden) : même rendu que les icônes ghost */
+.icon-button {
+  display: inline-flex;
+  padding: 0.25rem;
+  border: none;
+  border-radius: 8px;
+  background: none;
 }
 
-.view-tab.active {
-  color: var(--text);
-  border-bottom-color: var(--accent);
-}
-
-/* Anneau de focus toujours visible (navigation clavier / télécommande),
-   en box-shadow pour ne pas être neutralisé par Bootstrap */
-.view-tab:focus {
+.icon-button:focus-visible {
   box-shadow: 0 0 0 2px var(--focus-ring);
+  outline: none;
+}
+
+.icon-button.active {
+  background-color: var(--surface);
+}
+
+.icon-button.active .topbar-icon {
+  fill: var(--accent);
 }
 
 /* Actions à droite : recherche extensible + icônes ghost */
@@ -83,42 +83,37 @@
    Jamais de display:none : le focus programme (Ctrl+F / focusSearch())
    doit continuer à fonctionner. */
 #search {
-  width: 40px;
-  height: 36px;
-  flex-shrink: 0;
-  border: none;
+  width: 220px;
+  height: 34px;
+  flex-shrink: 1;
+  min-width: 140px;
+  border: 1px solid transparent;
   border-radius: var(--radius-pill);
   background-color: var(--surface);
   background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23b3b3b3' stroke-width='2' stroke-linecap='round'%3E%3Ccircle cx='11' cy='11' r='7'/%3E%3Cline x1='21' y1='21' x2='16.65' y2='16.65'/%3E%3C/svg%3E");
   background-repeat: no-repeat;
-  background-position: center;
-  background-size: 17px;
-  padding: 0;
+  background-position: 11px center;
+  background-size: 16px;
+  padding: 0 12px 0 34px;
   color: var(--text);
   font-family: var(--font-body);
-  font-size: 0.9rem;
-  transition: width 0.3s ease, padding 0.3s ease, background-color 0.2s ease;
+  font-size: 0.85rem;
+  transition: width 0.3s ease, background-color 0.2s ease, border-color 0.2s ease;
 }
 
+/* Champ toujours ouvert (partie des filtres) ; il s'élargit en saisie */
 #search:focus,
 #search:not(:placeholder-shown) {
-  width: 260px;
-  padding: 0 12px 0 36px;
-  background-position: 10px center;
+  width: 300px;
+  outline: none;
+  border-color: var(--accent);
 }
 
 #search:focus {
   background-color: var(--surface-hover);
 }
 
-/* État replié (40px) : placeholder masqué pour ne laisser voir que la
-   loupe — sinon le texte déborde de la pill et chevauche l'icône.
-   Réapparaît une fois la pill dépliée au focus. */
 #search::placeholder {
-  color: transparent;
-}
-
-#search:focus::placeholder {
   color: var(--text-muted);
 }
 
@@ -162,12 +157,73 @@
    Chips filtres (remplacent les switches rectangulaires)
    ========================================================================== */
 
+/* Filtres dans la topbar : centrés entre la marque et les icônes */
+.topbar-filters {
+  flex: 1 1 auto;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  align-items: center;
+  gap: 0.5rem 1rem;
+  min-width: 0;
+}
+
+.topbar-filters[hidden] {
+  display: none;
+}
+
+.search-group {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.search-field {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+/* Place pour la croix quand le champ contient du texte */
+#search:not(:placeholder-shown) {
+  padding-right: 32px;
+}
+
+.search-clear {
+  position: absolute;
+  right: 6px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: none;
+  border-radius: 50%;
+  background: transparent;
+  cursor: pointer;
+}
+
+.search-clear svg {
+  width: 16px;
+  height: 16px;
+  fill: var(--text-muted);
+  transition: fill 0.2s ease;
+}
+
+.search-clear:hover {
+  background-color: var(--surface-hover);
+}
+
+.search-clear:hover svg {
+  fill: var(--text);
+}
+
 .filter-chips {
   display: flex;
   flex-wrap: wrap;
   justify-content: center;
   gap: 0.6rem;
-  margin: 0 0 1.25rem;
 }
 
 .filter-chip {
@@ -255,6 +311,15 @@
 
 .browse-area {
   padding-top: 0.25rem;
+}
+
+/* Titre du catalogue sous les rangées (même style que les titres de rangée) */
+.grid-title {
+  font-family: var(--font-display);
+  font-weight: 700;
+  font-size: clamp(1.2rem, 0.8rem + 0.5vw, 1.6rem);
+  color: var(--text);
+  margin: 0.5rem 0 0.6rem;
 }
 
 .clickable {

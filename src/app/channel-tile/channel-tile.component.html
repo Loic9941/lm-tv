@@ -17,6 +17,10 @@
           d="M21 17H3V5H21M21 3H3A2 2 0 0 0 1 5V17A2 2 0 0 0 3 19H8V21H16V19H21A2 2 0 0 0 23 17V5A2 2 0 0 0 21 3Z" />
       </svg>
     </div>
+    <!-- Avancement (rangée Continue Watching) -->
+    <div class="watch-progress" *ngIf="channel?.watch_ratio">
+      <div class="watch-progress-fill" [style.width.%]="(channel?.watch_ratio ?? 0) * 100"></div>
+    </div>
     <div class="channel-overlay" *ngIf="!poster">
       <div class="channel-title">{{ displayName }}</div>
     </div>

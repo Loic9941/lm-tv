@@ -26,6 +26,7 @@ pub mod m3u;
 pub mod media_type;
 pub mod metadata;
 pub mod mpv;
+pub mod recommend;
 pub mod restream;
 pub mod settings;
 pub mod share;
@@ -121,7 +122,10 @@ pub fn run() {
             get_movie_metadata,
             get_watch_progress,
             play_trailer,
-            get_movie_variants
+            get_movie_variants,
+            get_recommendations,
+            get_categories,
+            get_continue_watching
         ])
         .setup(|app| {
             app.manage(Mutex::new(AppState {
@@ -246,6 +250,18 @@ fn update_settings(settings: Settings) -> Result<(), String> {
 fn search(mut filters: Filters) -> Result<Vec<Channel>, String> {
     settings::apply_media_type_settings(&mut filters).map_err(map_err_frontend)?;
     sql::search(filters).map_err(map_err_frontend)
+}
+
+#[tauri::command(async)]
+fn get_continue_watching(mut filters: Filters) -> Result<Vec<Channel>, String> {
+    settings::apply_media_type_settings(&mut filters).map_err(map_err_frontend)?;
+    sql::continue_watching(filters).map_err(map_err_frontend)
+}
+
+#[tauri::command(async)]
+fn get_categories(mut filters: Filters) -> Result<Vec<types::Category>, String> {
+    settings::apply_media_type_settings(&mut filters).map_err(map_err_frontend)?;
+    sql::get_categories(filters).map_err(map_err_frontend)
 }
 
 #[tauri::command(async)]
@@ -618,4 +634,16 @@ async fn play_trailer(url: String, title: String, app: AppHandle) -> Result<(), 
 #[tauri::command(async)]
 fn get_movie_variants(channel_id: i64) -> Result<Vec<Channel>, String> {
     sql::get_variants(channel_id).map_err(map_err_frontend)
+}
+
+/// Films suggérés pour l'accueil (hero + rangée « Recommended for You »),
+/// voir `docs/recommendations.md`. `language` : langue du système, repli
+/// quand ni l'historique ni le réglage TMDB ne donnent de langue.
+#[tauri::command(async)]
+fn get_recommendations(
+    source_ids: Vec<i64>,
+    limit: usize,
+    language: Option<String>,
+) -> Result<Vec<Channel>, String> {
+    recommend::get_recommendations(source_ids, limit, language).map_err(map_err_frontend)
 }

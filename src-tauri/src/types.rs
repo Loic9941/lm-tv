@@ -47,6 +47,9 @@ pub struct Channel {
     /// Nom nettoyé pour l'affichage (films uniquement), calculé à la lecture.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub display_name: Option<String>,
+    /// Avancement 0..1 (rangée Continue Watching uniquement).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub watch_ratio: Option<f64>,
 }
 
 #[derive(Clone, PartialEq, Debug, Deserialize, Serialize, Default)]
@@ -108,6 +111,8 @@ pub struct Settings {
     pub always_ask_save: Option<bool>,
     pub enable_gpu: Option<bool>,
     pub tmdb_api_key: Option<String>,
+    /// Langue des fiches TMDB (« en », « fr »…) ; `None` ou « auto » : langue du système.
+    pub tmdb_language: Option<String>,
     /// Réglage général : afficher les livestreams (défaut : oui).
     pub enable_livestreams: Option<bool>,
     /// Réglage général : afficher les films/VODs (défaut : oui).
@@ -133,6 +138,8 @@ pub struct StoredMovieMetadata {
     pub trailer_key: Option<String>,
     pub trailer_site: Option<String>,
     pub fetched_at: Option<i64>,
+    /// Langue TMDB de la fiche (« fr »…) ; `None` pour une fiche Xtream brute.
+    pub language: Option<String>,
 }
 
 /// Progression de lecture d'un film (watch progress phase 4).
@@ -198,6 +205,20 @@ pub struct Filters {
     pub use_keywords: bool,
     pub sort: u8,
     pub season: Option<i64>,
+    /// Langue/région des catégories (« FR », « EU »…), voir `metadata::parse_category_name`.
+    #[serde(default)]
+    pub language: Option<String>,
+}
+
+/// Catégorie pour le filtre de l'accueil : nom nettoyé, langue/région et
+/// nombre de cartes visibles pour les types de média courants.
+#[derive(Clone, PartialEq, Debug, Deserialize, Serialize)]
+pub struct Category {
+    pub id: i64,
+    pub name: String,
+    pub display_name: String,
+    pub language: Option<String>,
+    pub count: i64,
 }
 
 #[derive(Clone, PartialEq, Debug, Deserialize, Serialize, Default)]

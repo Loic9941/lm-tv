@@ -37,6 +37,16 @@ export class SettingsComponent {
   sortTypes = SORT_TYPES;
   @ViewChild("mpvParams") mpvParams!: ElementRef;
   @ViewChild("tmdbApiKey") tmdbApiKey!: ElementRef;
+  /** Langues TMDB proposées (codes ISO 639-1 acceptés par le backend). */
+  readonly tmdbLanguages = [
+    { code: "auto", label: "Auto (system)" },
+    { code: "en", label: "English" },
+    { code: "fr", label: "Français" },
+    { code: "es", label: "Español" },
+    { code: "de", label: "Deutsch" },
+    { code: "it", label: "Italiano" },
+    { code: "pt", label: "Português" },
+  ];
 
   constructor(
     private router: Router,
@@ -96,6 +106,7 @@ export class SettingsComponent {
       if (this.settings.enable_gpu == undefined) this.settings.enable_gpu = false;
       if (this.settings.enable_livestreams == undefined) this.settings.enable_livestreams = true;
       if (this.settings.enable_movies == undefined) this.settings.enable_movies = true;
+      if (!this.settings.tmdb_language) this.settings.tmdb_language = "auto";
     });
   }
 

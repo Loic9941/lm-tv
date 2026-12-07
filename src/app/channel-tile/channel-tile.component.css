@@ -260,3 +260,21 @@
 .variant-selected .variant-item-label {
   color: var(--accent);
 }
+
+/* Barre d'avancement en bas de l'image (Continue Watching) */
+.watch-progress {
+  position: absolute;
+  left: 8px;
+  right: 8px;
+  bottom: 8px;
+  height: 4px;
+  border-radius: 2px;
+  background: rgba(255, 255, 255, 0.3);
+  z-index: 3;
+  overflow: hidden;
+}
+
+.watch-progress-fill {
+  height: 100%;
+  background: var(--accent);
+}

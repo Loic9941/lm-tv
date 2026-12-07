@@ -13,4 +13,6 @@ export class Filters {
   public use_keywords!: boolean;
   public sort?: SortType;
   public season?: number;
+  /** Langue/région des catégories (filtre de l'accueil). */
+  public language?: string;
 }

@@ -30,9 +30,11 @@ MovieDetailsComponent.load(id)
    └─ invoke get_movie_metadata(channelId, refresh, navigator.language)
           │
           ▼  metadata::get_movie_metadata (Rust)
-          1. cache movie_metadata si fetched_at < 30 j  (sauf refresh=true)
+          1. cache movie_metadata si fetched_at < 30 j et même langue  (sauf refresh=true)
           2. source Xtream → get_vod_info&vod_id=<stream_id>
              (repli vod_link=<url> si `info` vide ; exige un `plot`/`overview`)
+             si clé TMDB + `tmdb_id` fourni → movie/{id} dans la langue choisie,
+             complété par la fiche Xtream (bande-annonce, fond…)
           3. clé TMDB configurée → search/movie (scoring) → movie/{id}?append=credits,videos
           4. sinon résultat minimal source="none" (jamais d'erreur bloquante)
 ```
@@ -94,10 +96,17 @@ La migration n°12 vide les fiches TMDB en cache, construites avec l'ancien matc
 
 ### 3.3 Langue
 
-Le frontend envoie `navigator.language`. `map_tmdb_language` garde le code primaire s'il
-est dans la liste supportée (fr, en, it, es, de, pt, ru, zh, ja, ar, hi, ko), sinon `en`.
-**La langue ne fait pas partie de la clé de cache** : changer de langue système ne
-rafraîchit pas les fiches déjà en cache (bouton Refresh pour forcer).
+Réglage `tmdbLanguage` (Settings → « TMDB language » : Auto, English, Français, Español,
+Deutsch, Italiano, Português). `resolve_tmdb_language` prend le réglage, sinon (« auto »
+ou absent) `navigator.language` envoyé par le frontend. `map_tmdb_language` garde le code
+primaire s'il est dans `TMDB_LANGUAGES` (fr, en, it, es, de, pt, ru, zh, ja, ar, hi, ko),
+sinon `en`.
+
+La langue est stockée dans `movie_metadata.language` (migration n°14).
+`cache_matches_language` : une fiche dans une autre langue est refaite à l'ouverture
+suivante. Les fiches Xtream brutes (`language` NULL) restent valables, sauf si elles ont
+un `tmdb_id` et qu'une clé est configurée : elles sont alors localisées via TMDB.
+Les anciennes fiches TMDB (sans langue) sont refaites à la demande.
 
 ### 3.4 Tables
 
@@ -176,6 +185,7 @@ préférée, regrouper entre sources, séries.
 ## 7. Réglage
 
 `tmdbApiKey` (page Settings). Sans clé, seules les sources Xtream fournissent une fiche.
+`tmdbLanguage` : langue des fiches TMDB (voir §3.3), « auto » par défaut.
 La clé part en query string (`api_key=`), au format TMDB v3.
 
 ## 8. Vérifier une modification

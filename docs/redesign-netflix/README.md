@@ -41,7 +41,7 @@ Phase 1 (fondations)
 
 1. **Agencement** : à l'arrivée, affichage horizontal type Netflix (rangées défilantes) ;
    dès qu'une recherche est saisie, bascule en affichage grille.
-2. **Hero** : bandeau décoratif non interactif (élément en vedette agrandi sur dégradé).
+2. **Hero** : bandeau décoratif non interactif (élément en vedette agrandi sur dégradé). *Remplacé depuis par un carrousel de suggestions cliquable, voir [`../recommendations.md`](../recommendations.md).*
 3. **Accent** : on garde le bleu actuel (`#0d6efd` / `#007bff`) comme couleur d'accent.
 4. **Rangées d'accueil** : « Continue Watching » (historique), « My Favorites » (favoris),
    slot « Recommended for You » réservé mais **non affiché** pour l'instant.

@@ -24,4 +24,6 @@ export class Channel {
   variant_label?: string;
   /** Nom nettoyé (films), calculé par le backend. */
   display_name?: string;
+  /** Avancement 0..1 (rangée Continue Watching uniquement). */
+  watch_ratio?: number;
 }

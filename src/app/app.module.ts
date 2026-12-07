@@ -3,7 +3,7 @@ import { BrowserModule } from '@angular/platform-browser';
 import { BrowserAnimationsModule } from '@angular/platform-browser/animations';
 import { AppRoutingModule } from './app-routing.module';
 import { AppComponent } from './app.component';
-import { NgbModalModule, NgbTooltipModule, NgbTypeaheadModule } from '@ng-bootstrap/ng-bootstrap';
+import { NgbDropdownModule, NgbModalModule, NgbTooltipModule, NgbTypeaheadModule } from '@ng-bootstrap/ng-bootstrap';
 import { FormsModule } from '@angular/forms';
 import { MatMenuModule } from '@angular/material/menu'
 import { KeyboardShortcutsModule } from 'ng-keyboard-shortcuts';
@@ -34,6 +34,7 @@ import { SortButtonComponent } from './home/sort-button/sort-button.component';
 import { SortItemComponent } from './home/sort-button/sort-item/sort-item.component';
 import { DownloadManagerComponent } from './download-manager/download-manager.component';
 import { MovieDetailsComponent } from './movie-details/movie-details.component';
+import { CategoryFilterComponent } from './home/category-filter/category-filter.component';
 
 import { TimeAgoPipe } from "./pipes/time-ago.pipe";
 import { TimeUntilPipe } from './pipes/time-until.pipe';
@@ -41,6 +42,7 @@ import { TimeUntilPipe } from './pipes/time-until.pipe';
 @NgModule({
   declarations: [
     AppComponent,
+    CategoryFilterComponent,
     TimeAgoPipe,
     TimeUntilPipe,
     SetupComponent,
@@ -75,6 +77,7 @@ import { TimeUntilPipe } from './pipes/time-until.pipe';
     BrowserAnimationsModule,
     AppRoutingModule,
     NgbTooltipModule,
+    NgbDropdownModule,
     ToastrModule.forRoot(),
     KeyboardShortcutsModule.forRoot(),
     MatMenuModule,

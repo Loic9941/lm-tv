@@ -57,9 +57,9 @@ describe('HomeComponent', () => {
     expect(component).toBeTruthy();
   });
 
-  it('should render the topbar with the five view tabs and the search input', () => {
+  it('should render the topbar with the Hidden toggle and the search input', () => {
     const compiled = fixture.nativeElement as HTMLElement;
-    expect(compiled.querySelectorAll('[id^="viewMode-"]').length).toBe(5);
+    expect(compiled.querySelectorAll('[id^="viewMode-"]').length).toBe(1);
     expect(compiled.querySelector('#search')).toBeTruthy();
   });
 });

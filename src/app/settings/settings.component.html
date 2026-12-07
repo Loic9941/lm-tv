@@ -38,18 +38,6 @@
     </div>
   </div>
 
-  <div class="row mt-3 align-items-center">
-    <div class="col-4">
-      <span>Default view</span>
-    </div>
-    <div class="col">
-      <select (ngModelChange)="updateSettings()" [(ngModel)]="settings.default_view" class="form-control">
-        <option [ngValue]="viewModeEnum.All">All</option>
-        <option [ngValue]="viewModeEnum.Categories">Categories</option>
-        <option [ngValue]="viewModeEnum.Favorites">Favorites</option>
-      </select>
-    </div>
-  </div>
 
   <div class="row mt-3 align-items-center">
     <div class="col-4">
@@ -163,6 +151,22 @@
         autocomplete="off" spellcheck="false" [(ngModel)]="settings.tmdb_api_key"
         placeholder="Leave empty to disable TMDB" />
       <button class="btn btn-secondary btn-sm text-nowrap" (click)="openTmdbWebsite()">Get a key</button>
+    </div>
+  </div>
+
+  <div class="row mt-3 align-items-center">
+    <div class="col-4">
+      <span [ngbTooltip]="
+          'Language of movie metadata fetched from TMDB (title, synopsis, genres). Auto follows your system language. Changing it refreshes each movie the next time you open it.'
+        ">TMDB language</span>
+    </div>
+    <div class="col">
+      <select class="form-select" style="width: 12rem" [(ngModel)]="settings.tmdb_language"
+        (ngModelChange)="updateSettings()">
+        @for (lang of tmdbLanguages; track lang.code) {
+        <option [ngValue]="lang.code">{{ lang.label }}</option>
+        }
+      </select>
     </div>
   </div>
 

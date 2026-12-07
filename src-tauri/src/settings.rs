@@ -19,6 +19,7 @@ pub const ENABLE_HWDEC: &str = "enableHWDEC";
 pub const ALWAYS_ASK_SAVE: &str = "alwaysAskSave";
 pub const ENABLE_GPU: &str = "enableGPU";
 pub const TMDB_API_KEY: &str = "tmdbApiKey";
+pub const TMDB_LANGUAGE: &str = "tmdbLanguage";
 pub const ENABLE_LIVESTREAMS: &str = "enableLivestreams";
 pub const ENABLE_MOVIES: &str = "enableMovies";
 
@@ -43,6 +44,7 @@ pub fn get_settings() -> Result<Settings> {
         always_ask_save: map.get(ALWAYS_ASK_SAVE).and_then(|s| s.parse().ok()),
         enable_gpu: map.get(ENABLE_GPU).and_then(|s| s.parse().ok()),
         tmdb_api_key: map.get(TMDB_API_KEY).map(|s| s.to_string()),
+        tmdb_language: map.get(TMDB_LANGUAGE).map(|s| s.to_string()),
         enable_livestreams: map.get(ENABLE_LIVESTREAMS).and_then(|s| s.parse().ok()),
         enable_movies: map.get(ENABLE_MOVIES).and_then(|s| s.parse().ok()),
     };
@@ -98,6 +100,9 @@ pub fn update_settings(settings: Settings) -> Result<()> {
     }
     if let Some(tmdb_api_key) = settings.tmdb_api_key {
         map.insert(TMDB_API_KEY.to_string(), Some(tmdb_api_key));
+    }
+    if let Some(tmdb_language) = settings.tmdb_language {
+        map.insert(TMDB_LANGUAGE.to_string(), Some(tmdb_language));
     }
     if let Some(enabled) = settings.enable_livestreams {
         map.insert(ENABLE_LIVESTREAMS.to_string(), Some(enabled.to_string()));
@@ -167,6 +172,7 @@ mod tests {
             always_ask_save: None,
             enable_gpu: None,
             tmdb_api_key: None,
+            tmdb_language: None,
             enable_livestreams: live,
             enable_movies: movies,
         }

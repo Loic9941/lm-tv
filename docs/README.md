@@ -6,6 +6,8 @@ Point d'entrée de la documentation interne. À lire avant toute évolution.
 |---|---|---|
 | [`architecture.md`](architecture.md) | Vue d'ensemble : stack, modules Rust, commandes Tauri, base SQLite, frontend Angular, build/tests | **Référence vivante** — à tenir à jour |
 | [`movie-details/README.md`](movie-details/README.md) | Fonctionnalité « fiche film » : métadonnées (Xtream/TMDB), page `/movie/:id`, reprise de lecture, bande-annonce | **Référence vivante** |
+| [`series-details/README.md`](series-details/README.md) | Plan de la « fiche série » (`/series/:id`) : métadonnées Xtream `get_series_info` / TMDB TV, page, épisodes | **Plan** — non commencé |
+| [`recommendations.md`](recommendations.md) | Suggestions de films : carrousel de l'accueil et rangée « Recommended for You » (`recommend.rs`) | **Référence vivante** |
 | [`backlog.md`](backlog.md) | Problèmes connus (bugs, dette, limites) issus des revues de code, priorisés | **Référence vivante** — cocher/retirer au fil des corrections |
 | [`etat-des-lieux-metadata-m3u.md`](etat-des-lieux-metadata-m3u.md) | Photographie du code **avant** la fonctionnalité métadonnées (HEAD `1bfa78a`) | Historique — ne plus mettre à jour |
 | [`plan-redesign-netflix.md`](plan-redesign-netflix.md) + [`redesign-netflix/`](redesign-netflix/README.md) | Plan et brefs par phase du redesign UI « Netflix » | Historique — réalisé (commits `1f45296` → `9818dfc`) |

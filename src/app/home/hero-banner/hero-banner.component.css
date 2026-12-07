@@ -1,83 +1,237 @@
 /* ==========================================================================
-   Hero décoratif « en vedette » (redesign phase 4)
-   Tokens consommés : --radius-card, --font-display (src/styles.css, phase 1).
+   Carrousel « en vedette » de l'accueil (voir docs/recommendations.md)
+   Tokens consommés : --radius-card, --font-display, --text, --text-muted,
+   --focus-ring (src/styles.css).
    ========================================================================== */
 
 .hero-banner {
   position: relative;
-  height: 44vh;
-  min-height: 240px;
-  max-height: 460px;
+  height: 52vh;
+  min-height: 300px;
+  max-height: 560px;
   margin-bottom: 2rem;
   border-radius: var(--radius-card);
   overflow: hidden;
-  background:
-    radial-gradient(120% 160% at 85% 20%, #232326 0%, transparent 55%),
-    linear-gradient(115deg, #1c1c1e 0%, #141416 55%, #0c0c0e 100%);
+  cursor: pointer;
+  outline: none;
+  background: linear-gradient(115deg, #1c1c1e 0%, #141416 55%, #0c0c0e 100%);
   display: flex;
   align-items: flex-end;
 }
 
-/* Visuel : logo agrandi, calé à droite, en object-fit contain */
-.hero-visual {
+/* Focus clavier / télécommande : même anneau que les tuiles */
+.hero-banner:focus-visible,
+.hero-banner:focus {
+  box-shadow: 0 0 0 3px var(--focus-ring);
+}
+
+/* —— Calques (un par film), fondu enchaîné —— */
+.hero-slide {
   position: absolute;
   inset: 0;
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
+  opacity: 0;
+  transition: opacity 0.8s ease;
   z-index: 0;
 }
 
-.hero-image {
-  height: 88%;
-  max-width: 62%;
-  object-fit: contain;
-  padding: 4% 4% 4% 0;
-  filter: drop-shadow(0 12px 32px rgba(0, 0, 0, 0.6));
+.hero-slide.active {
+  opacity: 1;
 }
 
-/* Dégradé de lisibilité sous le titre (bas + gauche) */
+.hero-backdrop {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: center 25%;
+  transform: scale(1.02);
+  transition: transform 9s linear;
+}
+
+/* Léger zoom lent (« Ken Burns ») sur le film courant */
+.hero-slide.active .hero-backdrop {
+  transform: scale(1.08);
+}
+
+.hero-backdrop.blurred {
+  filter: blur(28px) brightness(0.55);
+  transform: scale(1.2);
+}
+
+.hero-poster {
+  position: absolute;
+  right: 4.5rem;
+  top: 50%;
+  transform: translateY(-50%);
+  height: 80%;
+  aspect-ratio: 2 / 3;
+  object-fit: cover;
+  border-radius: var(--radius-card);
+  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.7);
+}
+
+/* Dégradé de lisibilité sous le texte (bas + gauche) */
 .hero-scrim {
   position: absolute;
   inset: 0;
   z-index: 1;
   background:
-    linear-gradient(to top, rgba(0, 0, 0, 0.75) 0%, transparent 45%),
-    linear-gradient(to right, rgba(0, 0, 0, 0.55) 0%, transparent 55%);
+    linear-gradient(to top, rgba(0, 0, 0, 0.85) 0%, rgba(0, 0, 0, 0.2) 45%, transparent 70%),
+    linear-gradient(to right, rgba(0, 0, 0, 0.8) 0%, rgba(0, 0, 0, 0.35) 45%, transparent 70%);
 }
 
+/* —— Texte —— */
 .hero-content {
   position: relative;
   z-index: 2;
-  width: 100%;
-  padding: 1.5rem 2rem;
+  max-width: min(60%, 720px);
+  padding: 2rem 2.5rem 2.5rem;
+}
+
+.hero-kicker {
+  display: inline-block;
+  font-size: 0.75rem;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+  margin-bottom: 0.35rem;
 }
 
 .hero-title {
   font-family: var(--font-display);
   font-weight: 800;
-  font-size: 2.2rem;
-  line-height: 1.15;
+  font-size: clamp(1.6rem, 1rem + 1.8vw, 3rem);
+  line-height: 1.1;
   color: var(--text);
   text-shadow: 0 2px 12px rgba(0, 0, 0, 0.7);
-  white-space: nowrap;
+  margin: 0 0 0.5rem;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
   overflow: hidden;
-  text-overflow: ellipsis;
-  margin: 0;
 }
 
-/* Fenêtres plus étroites : hero plus compact, titre réduit */
+.hero-details {
+  color: var(--text);
+  font-weight: 600;
+  font-size: 0.95rem;
+  opacity: 0.9;
+  margin-bottom: 0.6rem;
+}
+
+.hero-overview {
+  color: var(--text-muted);
+  font-size: 0.95rem;
+  line-height: 1.45;
+  margin: 0 0 1rem;
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.hero-actions {
+  display: flex;
+  gap: 0.75rem;
+}
+
+.hero-actions .btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  font-weight: 700;
+  padding: 0.5rem 1.25rem;
+}
+
+.hero-actions svg {
+  width: 1.3rem;
+  height: 1.3rem;
+}
+
+/* —— Flèches et points (visibles au survol / focus) —— */
+.hero-arrow {
+  position: absolute;
+  top: 50%;
+  transform: translateY(-50%);
+  z-index: 3;
+  width: 2.75rem;
+  height: 2.75rem;
+  border: none;
+  border-radius: 50%;
+  background: rgba(0, 0, 0, 0.45);
+  color: var(--text);
+  opacity: 0;
+  transition: opacity 0.2s ease, background 0.2s ease;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.hero-arrow svg {
+  width: 1.8rem;
+  height: 1.8rem;
+}
+
+.hero-arrow.prev {
+  left: 0.75rem;
+}
+
+.hero-arrow.next {
+  right: 0.75rem;
+}
+
+.hero-banner:hover .hero-arrow,
+.hero-banner:focus .hero-arrow {
+  opacity: 1;
+}
+
+.hero-arrow:hover {
+  background: rgba(0, 0, 0, 0.7);
+}
+
+.hero-dots {
+  position: absolute;
+  right: 1.5rem;
+  bottom: 1rem;
+  z-index: 3;
+  display: flex;
+  gap: 0.4rem;
+}
+
+.hero-dot {
+  width: 0.55rem;
+  height: 0.55rem;
+  padding: 0;
+  border: none;
+  border-radius: var(--radius-pill);
+  background: rgba(255, 255, 255, 0.4);
+  transition: width 0.3s ease, background 0.3s ease;
+}
+
+.hero-dot.active {
+  width: 1.5rem;
+  background: var(--text);
+}
+
+/* Fenêtres plus étroites : affiche masquée, texte pleine largeur */
 @media screen and (max-width: 768px) {
   .hero-banner {
-    height: 34vh;
+    height: 44vh;
     margin-bottom: 1.25rem;
   }
 
-  .hero-title {
-    font-size: 1.4rem;
+  .hero-poster {
+    display: none;
   }
 
-  .hero-image {
-    max-width: 75%;
+  .hero-content {
+    max-width: 100%;
+    padding: 1.25rem 1.5rem 2rem;
+  }
+
+  .hero-overview {
+    -webkit-line-clamp: 2;
   }
 }

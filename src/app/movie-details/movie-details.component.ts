@@ -239,14 +239,14 @@ export class MovieDetailsComponent implements OnInit, OnDestroy {
     const wasFavorite = this.channel.favorite;
     const call = wasFavorite ? "unfavorite_channel" : "favorite_channel";
     const msg = wasFavorite
-      ? `Removed "${this.channel.name}" from favorites`
-      : `Added "${this.channel.name}" to favorites`;
+      ? `Removed "${this.displayName}" from favorites`
+      : `Added "${this.displayName}" to favorites`;
     try {
       await invoke(call, { channelId: this.channel.id });
       this.channel.favorite = !wasFavorite;
       this.toastr.success(`${msg} (updates on reload)`);
     } catch (e) {
-      this.error.handleError(e, `Failed to update "${this.channel.name}" favorites`);
+      this.error.handleError(e, `Failed to update "${this.displayName}" favorites`);
     }
   }
 
@@ -265,6 +265,11 @@ export class MovieDetailsComponent implements OnInit, OnDestroy {
   }
 
   /** Titre affiché : titre résolu, sinon nom du canal. */
+  /** Nom nettoyé du canal (toasts) ; le titre TMDB peut différer de la version. */
+  get displayName(): string {
+    return this.channel?.display_name || this.channel?.name || "";
+  }
+
   get title(): string {
     return this.metadata?.title || this.channel?.display_name || this.channel?.name || "";
   }

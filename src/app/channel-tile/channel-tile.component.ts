@@ -151,7 +151,7 @@ export class ChannelTileComponent implements OnDestroy, AfterViewInit {
           this.channel?.media_type == MediaType.serie
             ? parseInt(this.channel.url!)
             : this.channel.id!,
-        name: this.channel.name!,
+        name: this.displayName,
         type: fromMediaType(this.channel.media_type),
         sourceId: this.channel.source_id,
       });
