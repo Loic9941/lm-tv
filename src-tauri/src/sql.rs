@@ -5,7 +5,7 @@ use crate::log::log;
 use crate::sort_type;
 use crate::types::{
     ChannelPreserve, CustomChannel, CustomChannelExtraData, EPGNotify, ExportedGroup, Group,
-    IdName, Season, StoredMovieMetadata,
+    IdName, Season, StoredMovieMetadata, WatchProgress,
 };
 use crate::{
     media_type, source_type,
@@ -124,7 +124,46 @@ pub fn create_or_initialize_db() -> Result<()> {
         create_structure()?;
     }
     apply_migrations()?;
+    backfill_variant_groups()?;
     Ok(())
+}
+
+/// Version de l'algorithme de regroupement. L'incrémenter recalcule les
+/// groupes de toutes les sources au prochain démarrage.
+const VARIANT_GROUPS_VERSION: &str = "1";
+const VARIANT_GROUPS_VERSION_KEY: &str = "variantGroupsVersion";
+
+/// Les sources importées avant cette fonctionnalité n'ont pas de groupes : on
+/// les calcule une fois au démarrage (ensuite, à chaque import/refresh).
+fn backfill_variant_groups() -> Result<()> {
+    let current: Option<String> = get_conn()?
+        .query_row(
+            "SELECT value FROM settings WHERE key = ?",
+            params![VARIANT_GROUPS_VERSION_KEY],
+            |r| r.get(0),
+        )
+        .optional()?;
+    if current.as_deref() == Some(VARIANT_GROUPS_VERSION) {
+        return Ok(());
+    }
+    do_tx(|tx| {
+        let source_ids: Vec<i64> = tx
+            .prepare("SELECT id FROM sources")?
+            .query_map([], |r| r.get(0))?
+            .filter_map(Result::ok)
+            .collect();
+        for source_id in source_ids {
+            compute_variant_groups(tx, source_id)?;
+        }
+        tx.execute(
+            r#"
+            INSERT INTO settings (key, value) VALUES (?1, ?2)
+            ON CONFLICT(key) DO UPDATE SET value = ?2
+            "#,
+            params![VARIANT_GROUPS_VERSION_KEY, VARIANT_GROUPS_VERSION],
+        )?;
+        Ok(())
+    })
 }
 
 fn apply_migrations() -> Result<()> {
@@ -257,6 +296,43 @@ fn apply_migrations() -> Result<()> {
                 FOREIGN KEY (channel_id) REFERENCES channels(id) ON DELETE CASCADE
               );
               CREATE INDEX IF NOT EXISTS index_movie_metadata_source ON movie_metadata(source);
+              ANALYZE;
+            "#,
+        ),
+        M::up(
+            r#"
+              CREATE TABLE IF NOT EXISTS "watch_progress" (
+                "channel_id"   INTEGER PRIMARY KEY,
+                "position_sec" REAL,
+                "duration_sec" REAL,
+                "updated_at"   INTEGER,
+                FOREIGN KEY (channel_id) REFERENCES channels(id) ON DELETE CASCADE
+              );
+              ANALYZE;
+            "#,
+        ),
+        // Les ids de `channels` sont réutilisés après un refresh de source et
+        // `PRAGMA foreign_keys` n'est pas actif : les lignes déjà en base peuvent
+        // pointer vers un autre film. Le cache de métadonnées est vidé (il se
+        // reconstruit à la demande), la progression orpheline est supprimée.
+        M::up(
+            r#"
+              DELETE FROM movie_metadata;
+              DELETE FROM watch_progress WHERE channel_id NOT IN (SELECT id FROM channels);
+            "#,
+        ),
+        // Matching TMDB amélioré (préfixes de catégorie, seuil de similarité) :
+        // les fiches TMDB déjà en cache peuvent être fausses, on les refait.
+        M::up(
+            r#"
+              DELETE FROM movie_metadata WHERE source = 'tmdb';
+            "#,
+        ),
+        // Versions d'un même film (voir `compute_variant_groups`).
+        M::up(
+            r#"
+              ALTER TABLE channels ADD COLUMN variant_group INTEGER;
+              CREATE INDEX index_channels_variant_group ON channels(variant_group);
               ANALYZE;
             "#,
         ),
@@ -491,6 +567,12 @@ pub fn search(filters: Filters) -> Result<Vec<Channel>> {
         return search_series(filters);
     }
     let sql = get_conn()?;
+    search_channels(&sql, filters)
+}
+
+/// Recherche de canaux (grille, favoris, historique, catégorie, saison).
+/// Séparée de `search` pour être testable sur une base en mémoire.
+fn search_channels(sql: &rusqlite::Connection, filters: Filters) -> Result<Vec<Channel>> {
     let offset: u16 = filters.page as u16 * PAGE_SIZE as u16 - PAGE_SIZE as u16;
     let media_types = match filters.series_id.is_some() {
         true => vec![1],
@@ -506,7 +588,7 @@ pub fn search(filters: Filters) -> Result<Vec<Channel>> {
     };
     let mut sql_query = format!(
         r#"
-        SELECT * FROM CHANNELS
+        SELECT * FROM CHANNELS c
         WHERE ({})
         AND media_type IN ({})
         AND source_id IN ({})
@@ -538,11 +620,61 @@ pub fn search(filters: Filters) -> Result<Vec<Channel>> {
     };
     if filters.view_type == view_type::HISTORY {
         sql_query += "\nAND last_watched IS NOT NULL";
+    }
+    // Une seule carte par film (versions regroupées par `compute_variant_groups`).
+    // - Vue complète sans recherche : le représentant est le premier canal du
+    //   groupe (`variant_group = id`).
+    // - Recherche, catégorie, favoris, historique : la version qui correspond
+    //   n'est pas forcément la première (« Bienvenue » ne trouve que la version
+    //   FR). Une ligne est gardée si aucune autre version du groupe ne remplit
+    //   les mêmes conditions avant elle : plus petit id, ou plus récemment vue
+    //   pour l'historique. `NOT EXISTS` permet à SQLite de s'arrêter à la page
+    //   demandée, comme la requête sans regroupement. Un `ROW_NUMBER()` coûtait
+    //   environ 1 s sur une recherche large.
+    // Les épisodes de séries (series_id) ne sont pas groupés.
+    let is_history = filters.view_type == view_type::HISTORY;
+    let mut dedupe_keywords = false;
+    let mut dedupe_group = false;
+    if filters.series_id.is_none() {
+        let full_listing = query.is_empty()
+            && filters.group_id.is_none()
+            && filters.view_type != view_type::FAVORITES
+            && !is_history;
+        if full_listing {
+            sql_query += "\nAND (variant_group IS NULL OR variant_group = id)";
+        } else {
+            // Colonnes non qualifiées de `get_keywords_sql` : résolues sur `v`.
+            let mut sibling = format!(
+                "v.variant_group = c.variant_group AND v.hidden = 0 AND v.url IS NOT NULL AND ({})",
+                get_keywords_sql(keywords.len())
+            );
+            dedupe_keywords = true;
+            if filters.view_type == view_type::FAVORITES {
+                sibling += " AND v.favorite = 1";
+            }
+            if filters.group_id.is_some() {
+                sibling += " AND v.group_id = ?";
+                dedupe_group = true;
+            }
+            if is_history {
+                sibling += " AND v.last_watched IS NOT NULL AND (v.last_watched > c.last_watched \
+                             OR (v.last_watched = c.last_watched AND v.id < c.id))";
+            } else {
+                sibling += " AND v.id < c.id";
+            }
+            sql_query += &format!(
+                "\nAND (c.variant_group IS NULL OR NOT EXISTS (SELECT 1 FROM channels v WHERE {sibling}))"
+            );
+        }
+    }
+    if is_history {
         sql_query += "\nORDER BY last_watched DESC";
     } else if filters.season.is_some() {
         sql_query += &format!("\nORDER BY episode_num {0}, name {0}", order)
     } else if filters.sort != sort_type::PROVIDER {
         sql_query += &format!("\nORDER BY name {}", order);
+    } else {
+        sql_query += "\nORDER BY id";
     }
     sql_query += "\nLIMIT ?, ?";
     let mut params: Vec<&dyn rusqlite::ToSql> = Vec::with_capacity(
@@ -559,12 +691,132 @@ pub fn search(filters: Filters) -> Result<Vec<Channel>> {
     if let Some(ref season) = filters.season {
         params.push(season);
     }
+    if dedupe_keywords {
+        params.extend(to_to_sql(&keywords));
+    }
+    if dedupe_group {
+        if let Some(ref group) = filters.group_id {
+            params.push(group);
+        }
+    }
     params.push(&offset);
     params.push(&PAGE_SIZE);
-    let channels: Vec<Channel> = sql
+    let mut channels: Vec<Channel> = sql
         .prepare(&sql_query)?
         .query_map(params_from_iter(params), row_to_channel)?
         .filter_map(Result::ok)
+        .collect();
+    fill_variant_counts(sql, &mut channels)?;
+    Ok(channels)
+}
+
+// ---------------------------------------------------------------------------
+// Versions d'un même film (variant groups)
+// ---------------------------------------------------------------------------
+
+/// Les fournisseurs proposent souvent le même film en plusieurs langues ou
+/// qualités (« EN| Jumanji », « FR| Jumanji », « Jumanji 4K [MULTI-SUB] »).
+/// Toutes ces versions utilisent la même affiche (URL TMDB identique) : on les
+/// regroupe par URL d'image, au sein d'une source.
+///
+/// Garde-fous :
+/// - une même image partagée par plus de `MAX_VARIANTS_PER_GROUP` entrées est
+///   un visuel générique (documentaires, sport, Coran…), pas un film ;
+/// - les noms d'épisodes (`S01 E05`) sont exclus : les séries M3U ne sont pas
+///   gérées ici.
+///
+/// `variant_group` = id du premier canal du groupe (le représentant par défaut).
+pub const MAX_VARIANTS_PER_GROUP: usize = 12;
+static EPISODE_NAME: LazyLock<regex::Regex> =
+    LazyLock::new(|| regex::Regex::new(r"(?i)\bS\d{1,2}\s?E\d{1,4}\b").unwrap());
+
+/// Condition SQL « le canal ?1 et toutes ses versions ».
+const VARIANTS_OF: &str =
+    "id = ?1 OR variant_group = (SELECT variant_group FROM channels WHERE id = ?1)";
+
+pub fn compute_variant_groups(tx: &Transaction, source_id: i64) -> Result<()> {
+    tx.execute(
+        "UPDATE channels SET variant_group = NULL WHERE source_id = ? AND variant_group IS NOT NULL",
+        params![source_id],
+    )?;
+    let mut by_image: HashMap<String, Vec<i64>> = HashMap::new();
+    {
+        let mut stmt = tx.prepare(
+            r#"
+            SELECT id, name, image FROM channels
+            WHERE source_id = ?
+            AND media_type = ?
+            AND series_id IS NULL
+            AND episode_num IS NULL
+            AND url IS NOT NULL
+            AND image IS NOT NULL AND image <> ''
+            ORDER BY id
+            "#,
+        )?;
+        let rows = stmt.query_map(params![source_id, media_type::MOVIE], |r| {
+            Ok((
+                r.get::<_, i64>(0)?,
+                r.get::<_, Option<String>>(1)?,
+                r.get::<_, String>(2)?,
+            ))
+        })?;
+        for row in rows {
+            let (id, name, image) = row?;
+            if EPISODE_NAME.is_match(name.as_deref().unwrap_or_default()) {
+                continue;
+            }
+            by_image.entry(image).or_default().push(id);
+        }
+    }
+    let mut update = tx.prepare("UPDATE channels SET variant_group = ? WHERE id = ?")?;
+    for ids in by_image.values() {
+        if ids.len() < 2 || ids.len() > MAX_VARIANTS_PER_GROUP {
+            continue;
+        }
+        let group = ids[0];
+        for id in ids {
+            update.execute(params![group, id])?;
+        }
+    }
+    Ok(())
+}
+
+/// Renseigne `variant_count` (versions visibles) pour les canaux groupés.
+fn fill_variant_counts(sql: &rusqlite::Connection, channels: &mut [Channel]) -> Result<()> {
+    let groups: Vec<i64> = channels.iter().filter_map(|c| c.variant_group).collect();
+    if groups.is_empty() {
+        return Ok(());
+    }
+    let counts: HashMap<i64, i64> = sql
+        .prepare(&format!(
+            "SELECT variant_group, COUNT(*) FROM channels WHERE hidden = 0 AND variant_group IN ({}) GROUP BY variant_group",
+            generate_placeholders(groups.len())
+        ))?
+        .query_map(params_from_iter(groups.iter()), |r| Ok((r.get(0)?, r.get(1)?)))?
+        .filter_map(Result::ok)
+        .collect();
+    for channel in channels.iter_mut() {
+        if let Some(group) = channel.variant_group {
+            channel.variant_count = counts.get(&group).copied();
+            channel.variant_label = Some(crate::metadata::variant_label(&channel.name));
+        }
+    }
+    Ok(())
+}
+
+/// Le canal et toutes ses versions visibles, dans l'ordre du fournisseur.
+pub fn get_variants(channel_id: i64) -> Result<Vec<Channel>> {
+    let sql = get_conn()?;
+    let channels = sql
+        .prepare(&format!(
+            "SELECT * FROM channels WHERE ({VARIANTS_OF}) AND (hidden = 0 OR id = ?1) ORDER BY id"
+        ))?
+        .query_map(params![channel_id], row_to_channel)?
+        .filter_map(Result::ok)
+        .map(|mut c: Channel| {
+            c.variant_label = Some(crate::metadata::variant_label(&c.name));
+            c
+        })
         .collect();
     Ok(channels)
 }
@@ -628,6 +880,9 @@ fn season_row_to_channel(row: &Row) -> std::result::Result<Channel, rusqlite::Er
         url: None,
         episode_num: None,
         hidden: Some(false),
+        variant_group: None,
+        variant_count: None,
+        variant_label: None,
     })
 }
 
@@ -1018,6 +1273,9 @@ fn row_to_group(row: &Row) -> std::result::Result<Channel, rusqlite::Error> {
         season_id: None,
         episode_num: None,
         hidden: row.get("hidden")?,
+        variant_group: None,
+        variant_count: None,
+        variant_label: None,
     };
     Ok(channel)
 }
@@ -1039,6 +1297,10 @@ fn row_to_channel(row: &Row) -> std::result::Result<Channel, rusqlite::Error> {
         tv_archive: row.get("tv_archive")?,
         season_id: row.get("season_id")?,
         hidden: row.get("hidden")?,
+        // Tolérant : certaines requêtes ne sélectionnent pas cette colonne.
+        variant_group: row.get("variant_group").ok().flatten(),
+        variant_count: None,
+        variant_label: None,
     };
     Ok(channel)
 }
@@ -1078,6 +1340,14 @@ pub fn delete_groups_by_source(tx: &Transaction, source_id: i64) -> Result<()> {
 
 pub fn delete_source(id: i64) -> Result<()> {
     let sql = get_conn()?;
+    for table in MOVIE_DATA_TABLES {
+        sql.execute(
+            &format!(
+                "DELETE FROM {table} WHERE channel_id IN (SELECT id FROM channels WHERE source_id = ?)"
+            ),
+            params![id],
+        )?;
+    }
     sql.execute(
         r#"
         DELETE FROM channels
@@ -1146,6 +1416,7 @@ pub fn favorite_channel(channel_id: i64, favorite: bool) -> Result<()> {
         UPDATE channels
         SET favorite = ?1
         WHERE id = ?2
+        OR variant_group = (SELECT variant_group FROM channels WHERE id = ?2)
     "#,
         params![favorite, channel_id],
     )?;
@@ -1159,6 +1430,7 @@ pub fn hide_channel(channel_id: i64, hidden: bool) -> Result<()> {
         UPDATE channels
         SET hidden = ?1
         WHERE id = ?2
+        OR variant_group = (SELECT variant_group FROM channels WHERE id = ?2)
     "#,
         params![hidden, channel_id],
     )?;
@@ -1185,6 +1457,7 @@ pub fn remove_last_watched(channel_id: i64) -> Result<()> {
         UPDATE channels
         SET last_watched = NULL
         WHERE id = ?1
+        OR variant_group = (SELECT variant_group FROM channels WHERE id = ?1)
     "#,
         params![channel_id],
     )?;
@@ -1361,6 +1634,12 @@ fn edit_custom_channel_tx(channel: CustomChannel, tx: &Transaction) -> Result<()
 
 pub fn delete_custom_channel(id: i64) -> Result<()> {
     let sql = get_conn()?;
+    for table in MOVIE_DATA_TABLES {
+        sql.execute(
+            &format!("DELETE FROM {table} WHERE channel_id = ?"),
+            params![id],
+        )?;
+    }
     sql.execute("DELETE FROM channels WHERE id = ?", params![id])?;
     Ok(())
 }
@@ -1560,6 +1839,9 @@ fn row_to_custom_channel(row: &Row) -> Result<CustomChannel, rusqlite::Error> {
             season_id: None,
             episode_num: None,
             hidden: Some(false),
+            variant_group: None,
+            variant_count: None,
+            variant_label: None,
         },
         headers: Some(ChannelHttpHeaders {
             http_origin: row.get("http_origin")?,
@@ -1638,7 +1920,15 @@ pub fn update_source(source: Source) -> Result<()> {
     Ok(())
 }
 
+/// Supprime le contenu d'une source avant sa réimportation.
+///
+/// Les métadonnées et la progression des films sont d'abord copiées dans des
+/// tables temporaires, puis rattachées aux nouveaux ids par `restore_movie_data`.
+/// Sans cette étape, elles s'attacheraient à un autre film, car SQLite réutilise
+/// les ids libérés.
 pub fn wipe(tx: &Transaction, id: i64) -> Result<()> {
+    stash_movie_data(tx, id)?;
+    delete_movie_data_by_source(tx, id)?;
     delete_seasons_by_source(tx, id)?;
     delete_channels_by_source(tx, id)?;
     delete_groups_by_source(tx, id)?;
@@ -1877,9 +2167,13 @@ pub fn get_movie_metadata(channel_id: i64) -> Result<Option<StoredMovieMetadata>
     let sql = get_conn()?;
     let metadata = sql
         .query_row(
+            &format!(
             r#"
-            SELECT * FROM movie_metadata WHERE channel_id = ?
-        "#,
+            SELECT * FROM movie_metadata
+            WHERE channel_id IN (SELECT id FROM channels WHERE {VARIANTS_OF})
+            ORDER BY fetched_at DESC
+            LIMIT 1
+        "#),
             params![channel_id],
             row_to_stored_movie_metadata,
         )
@@ -1960,4 +2254,366 @@ fn row_to_stored_movie_metadata(
         trailer_site: row.get("trailer_site")?,
         fetched_at: row.get("fetched_at")?,
     })
+}
+
+// ---------------------------------------------------------------------------
+// Watch progress (phase 4) : position/duration pendant la lecture d'un film.
+// ---------------------------------------------------------------------------
+
+pub fn get_watch_progress(channel_id: i64) -> Result<Option<WatchProgress>> {
+    let sql = get_conn()?;
+    let progress = sql
+        .query_row(
+            &format!(
+            r#"
+            SELECT * FROM watch_progress
+            WHERE channel_id IN (SELECT id FROM channels WHERE {VARIANTS_OF})
+            ORDER BY updated_at DESC
+            LIMIT 1
+        "#),
+            params![channel_id],
+            row_to_watch_progress,
+        )
+        .optional()?;
+    Ok(progress)
+}
+
+pub fn upsert_watch_progress(
+    channel_id: i64,
+    position_sec: f64,
+    duration_sec: f64,
+    updated_at: i64,
+) -> Result<()> {
+    let sql = get_conn()?;
+    sql.execute(
+        r#"
+        INSERT INTO watch_progress (channel_id, position_sec, duration_sec, updated_at)
+        VALUES (?1, ?2, ?3, ?4)
+        ON CONFLICT(channel_id) DO UPDATE SET
+            position_sec = ?2,
+            duration_sec = ?3,
+            updated_at = ?4
+        "#,
+        params![channel_id, position_sec, duration_sec, updated_at],
+    )?;
+    Ok(())
+}
+
+fn row_to_watch_progress(row: &Row) -> std::result::Result<WatchProgress, rusqlite::Error> {
+    Ok(WatchProgress {
+        channel_id: row.get("channel_id")?,
+        position_sec: row.get("position_sec")?,
+        duration_sec: row.get("duration_sec")?,
+        updated_at: row.get("updated_at")?,
+    })
+}
+
+// ---------------------------------------------------------------------------
+// Données de film rattachées à un `channel_id` (movie_metadata, watch_progress)
+// ---------------------------------------------------------------------------
+
+/// Tables indexées par `channel_id`. `PRAGMA foreign_keys` n'est pas actif, donc
+/// elles doivent être nettoyées à la main chaque fois qu'un canal est supprimé.
+const MOVIE_DATA_TABLES: [&str; 2] = ["movie_metadata", "watch_progress"];
+
+fn delete_movie_data_by_source(tx: &Transaction, source_id: i64) -> Result<()> {
+    for table in MOVIE_DATA_TABLES {
+        tx.execute(
+            &format!(
+                "DELETE FROM {table} WHERE channel_id IN (SELECT id FROM channels WHERE source_id = ?)"
+            ),
+            params![source_id],
+        )?;
+    }
+    Ok(())
+}
+
+/// Copie les lignes de la source dans `temp.preserve_<table>`, avec le nom et le
+/// `stream_id` du canal, qui permettent de retrouver le film après réimportation.
+/// Ces tables temporaires vivent dans la transaction (rollback = disparition).
+fn stash_movie_data(tx: &Transaction, source_id: i64) -> Result<()> {
+    for table in MOVIE_DATA_TABLES {
+        tx.execute(&format!("DROP TABLE IF EXISTS temp.preserve_{table}"), [])?;
+        tx.execute(
+            &format!(
+                r#"
+                CREATE TEMP TABLE preserve_{table} AS
+                SELECT c.name AS preserve_name, c.stream_id AS preserve_stream_id, d.*
+                FROM {table} d
+                JOIN channels c ON c.id = d.channel_id
+                WHERE c.source_id = ?
+                "#
+            ),
+            params![source_id],
+        )?;
+    }
+    Ok(())
+}
+
+/// Rattache les données copiées par `wipe` aux nouveaux canaux de la source.
+/// Les films sont retrouvés par `stream_id` (Xtream) ou, à défaut, par nom (M3U).
+/// À appeler après la réimportation, dans la même transaction.
+pub fn restore_movie_data(tx: &Transaction, source_id: i64) -> Result<()> {
+    let columns = [
+        (
+            "movie_metadata",
+            "source, tmdb_id, title, original_title, year, overview, rating, genres, runtime, \
+             cast_json, director, poster_url, backdrop_url, trailer_key, trailer_site, fetched_at",
+        ),
+        ("watch_progress", "position_sec, duration_sec, updated_at"),
+    ];
+    for (table, cols) in columns {
+        let exists: bool = tx.query_row(
+            "SELECT EXISTS (SELECT 1 FROM temp.sqlite_master WHERE name = ?)",
+            params![format!("preserve_{table}")],
+            |row| row.get(0),
+        )?;
+        if !exists {
+            continue;
+        }
+        let select_cols = cols
+            .split(',')
+            .map(|c| format!("p.{}", c.trim()))
+            .collect::<Vec<_>>()
+            .join(", ");
+        tx.execute(
+            &format!(
+                r#"
+                INSERT OR REPLACE INTO {table} (channel_id, {cols})
+                SELECT c.id, {select_cols}
+                FROM temp.preserve_{table} p
+                JOIN channels c
+                  ON c.source_id = ?
+                 AND c.media_type = {movie}
+                 AND c.episode_num IS NULL
+                 AND (
+                      (p.preserve_stream_id IS NOT NULL AND c.stream_id = p.preserve_stream_id)
+                   OR (p.preserve_stream_id IS NULL AND c.name = p.preserve_name)
+                 )
+                "#,
+                movie = media_type::MOVIE
+            ),
+            params![source_id],
+        )?;
+        tx.execute(&format!("DROP TABLE temp.preserve_{table}"), [])?;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests_movie_data {
+    use super::*;
+    use rusqlite::Connection;
+
+    /// Schéma minimal : uniquement les tables touchées par `wipe`.
+    fn setup() -> Connection {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(
+            r#"
+            CREATE TABLE channels (id INTEGER PRIMARY KEY, name TEXT, source_id INTEGER,
+              media_type INTEGER, stream_id INTEGER, episode_num INTEGER);
+            CREATE TABLE groups (id INTEGER PRIMARY KEY, source_id INTEGER);
+            CREATE TABLE seasons (id INTEGER PRIMARY KEY, source_id INTEGER);
+            CREATE TABLE movie_metadata (channel_id INTEGER PRIMARY KEY, source TEXT,
+              tmdb_id INTEGER, title TEXT, original_title TEXT, year INTEGER, overview TEXT,
+              rating REAL, genres TEXT, runtime INTEGER, cast_json TEXT, director TEXT,
+              poster_url TEXT, backdrop_url TEXT, trailer_key TEXT, trailer_site TEXT,
+              fetched_at INTEGER);
+            CREATE TABLE watch_progress (channel_id INTEGER PRIMARY KEY, position_sec REAL,
+              duration_sec REAL, updated_at INTEGER);
+            "#,
+        )
+        .unwrap();
+        conn
+    }
+
+    fn insert_movie(tx: &Transaction, name: &str, stream_id: Option<i64>) -> i64 {
+        tx.execute(
+            "INSERT INTO channels (name, source_id, media_type, stream_id) VALUES (?, 1, ?, ?)",
+            params![name, media_type::MOVIE, stream_id],
+        )
+        .unwrap();
+        tx.last_insert_rowid()
+    }
+
+    fn title_of(conn: &Connection, channel_id: i64) -> Option<String> {
+        conn.query_row(
+            "SELECT title FROM movie_metadata WHERE channel_id = ?",
+            params![channel_id],
+            |r| r.get(0),
+        )
+        .optional()
+        .unwrap()
+    }
+
+    #[test]
+    fn refresh_reattaches_movie_data_to_the_right_movie() {
+        let mut conn = setup();
+        let tx = conn.transaction().unwrap();
+        let a = insert_movie(&tx, "Movie A", None);
+        let b = insert_movie(&tx, "Movie B", Some(99));
+        tx.execute("INSERT INTO movie_metadata (channel_id, source, title) VALUES (?, 'tmdb', 'A')", params![a]).unwrap();
+        tx.execute("INSERT INTO movie_metadata (channel_id, source, title) VALUES (?, 'xtream', 'B')", params![b]).unwrap();
+        tx.execute("INSERT INTO watch_progress VALUES (?, 120.0, 6000.0, 1)", params![b]).unwrap();
+
+        // Refresh : réimport dans l'ordre inverse, B renommé (retrouvé par stream_id).
+        wipe(&tx, 1).unwrap();
+        let new_b = insert_movie(&tx, "Movie B (renamed)", Some(99));
+        let new_a = insert_movie(&tx, "Movie A", None);
+        restore_movie_data(&tx, 1).unwrap();
+        tx.commit().unwrap();
+
+        // Les ids ont été réutilisés à l'envers : sans restauration, A recevrait la fiche de B.
+        assert_eq!(new_b, a);
+        assert_eq!(title_of(&conn, new_a).as_deref(), Some("A"));
+        assert_eq!(title_of(&conn, new_b).as_deref(), Some("B"));
+        let progress_owner: i64 = conn
+            .query_row("SELECT channel_id FROM watch_progress", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(progress_owner, new_b);
+    }
+
+    #[test]
+    fn data_of_movies_gone_after_refresh_is_dropped() {
+        let mut conn = setup();
+        let tx = conn.transaction().unwrap();
+        let a = insert_movie(&tx, "Movie A", None);
+        tx.execute("INSERT INTO movie_metadata (channel_id, source, title) VALUES (?, 'tmdb', 'A')", params![a]).unwrap();
+        wipe(&tx, 1).unwrap();
+        let other = insert_movie(&tx, "Another movie", None);
+        restore_movie_data(&tx, 1).unwrap();
+        tx.commit().unwrap();
+        assert_eq!(other, a);
+        assert_eq!(title_of(&conn, other), None);
+    }
+}
+
+#[cfg(test)]
+mod tests_variants {
+    use super::*;
+    use crate::types::Filters;
+    use rusqlite::Connection;
+
+    /// Base en mémoire : une source, les versions de deux films, un film seul,
+    /// des épisodes partageant une affiche, et une image générique trop partagée.
+    fn setup() -> Connection {
+        let mut conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(
+            r#"
+            CREATE TABLE channels (id INTEGER PRIMARY KEY, name TEXT, image TEXT, url TEXT,
+              media_type INTEGER, source_id INTEGER, favorite INTEGER DEFAULT 0,
+              series_id INTEGER, group_id INTEGER, stream_id INTEGER, last_watched INTEGER,
+              tv_archive INTEGER, season_id INTEGER, episode_num INTEGER,
+              hidden INTEGER DEFAULT 0, variant_group INTEGER);
+            "#,
+        )
+        .unwrap();
+        let rows: Vec<(&str, &str, Option<i64>)> = vec![
+            ("Jumanji 4K [MULTI-SUB]", "/jumanji.jpg", Some(10)), // 1
+            ("EN| Jumanji", "/jumanji.jpg", Some(10)),            // 2
+            ("FR| Jumanji : Bienvenue", "/jumanji.jpg", Some(20)), // 3
+            ("FR| Heat", "/heat.jpg", Some(20)),                  // 4
+            ("EN| Show S01 E01", "/show.jpg", None),              // 5
+            ("EN| Show S01 E02", "/show.jpg", None),              // 6
+        ];
+        for (name, image, group_id) in rows {
+            conn.execute(
+                "INSERT INTO channels (name, image, url, media_type, source_id, group_id) VALUES (?, ?, 'http://x', 1, 1, ?)",
+                params![name, image, group_id],
+            )
+            .unwrap();
+        }
+        for i in 0..(MAX_VARIANTS_PER_GROUP + 1) {
+            conn.execute(
+                "INSERT INTO channels (name, image, url, media_type, source_id) VALUES (?, '/generic.jpg', 'http://x', 1, 1)",
+                params![format!("Documentary {i}")],
+            )
+            .unwrap();
+        }
+        let tx = conn.transaction().unwrap();
+        compute_variant_groups(&tx, 1).unwrap();
+        tx.commit().unwrap();
+        conn
+    }
+
+    fn filters(query: &str, view_type: u8, group_id: Option<i64>) -> Filters {
+        Filters {
+            query: Some(query.to_string()),
+            source_ids: vec![1],
+            media_types: Some(vec![media_type::MOVIE]),
+            view_type,
+            page: 1,
+            series_id: None,
+            group_id,
+            use_keywords: false,
+            sort: sort_type::PROVIDER,
+            season: None,
+        }
+    }
+
+    fn names(channels: &[Channel]) -> Vec<String> {
+        channels.iter().map(|c| c.name.clone()).collect()
+    }
+
+    #[test]
+    fn groups_versions_but_not_episodes_or_generic_images() {
+        let conn = setup();
+        let groups: Vec<(i64, Option<i64>)> = conn
+            .prepare("SELECT id, variant_group FROM channels ORDER BY id")
+            .unwrap()
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+            .unwrap()
+            .map(Result::unwrap)
+            .collect();
+        assert_eq!(&groups[..6], &[(1, Some(1)), (2, Some(1)), (3, Some(1)), (4, None), (5, None), (6, None)]);
+        assert!(groups[6..].iter().all(|(_, g)| g.is_none()), "generic image must not group");
+    }
+
+    #[test]
+    fn full_listing_shows_one_card_per_film() {
+        let conn = setup();
+        let result = search_channels(&conn, filters("", view_type::ALL, None)).unwrap();
+        let jumanji: Vec<&Channel> = result.iter().filter(|c| c.name.contains("Jumanji")).collect();
+        assert_eq!(jumanji.len(), 1);
+        assert_eq!(jumanji[0].name, "Jumanji 4K [MULTI-SUB]");
+        assert_eq!(jumanji[0].variant_count, Some(3));
+        assert_eq!(jumanji[0].variant_label.as_deref(), Some("4K · MULTI-SUB"));
+        assert!(result.iter().any(|c| c.name == "EN| Show S01 E02"), "episodes stay separate");
+    }
+
+    #[test]
+    fn search_surfaces_the_matching_version() {
+        let conn = setup();
+        let result = search_channels(&conn, filters("Bienvenue", view_type::ALL, None)).unwrap();
+        assert_eq!(names(&result), vec!["FR| Jumanji : Bienvenue"]);
+        assert_eq!(result[0].variant_count, Some(3), "count covers all versions");
+        let result = search_channels(&conn, filters("jumanji", view_type::ALL, None)).unwrap();
+        assert_eq!(names(&result), vec!["Jumanji 4K [MULTI-SUB]"]);
+    }
+
+    #[test]
+    fn category_shows_its_own_version() {
+        let conn = setup();
+        let result = search_channels(&conn, filters("", view_type::ALL, Some(20))).unwrap();
+        assert_eq!(names(&result), vec!["FR| Jumanji : Bienvenue", "FR| Heat"]);
+    }
+
+    #[test]
+    fn history_shows_most_recent_version_once() {
+        let conn = setup();
+        conn.execute_batch(
+            "UPDATE channels SET last_watched = 100 WHERE id = 2; UPDATE channels SET last_watched = 200 WHERE id = 3;",
+        )
+        .unwrap();
+        let result = search_channels(&conn, filters("", view_type::HISTORY, None)).unwrap();
+        assert_eq!(names(&result), vec!["FR| Jumanji : Bienvenue"]);
+    }
+
+    #[test]
+    fn favorites_show_one_card() {
+        let conn = setup();
+        conn.execute_batch("UPDATE channels SET favorite = 1 WHERE variant_group = 1;").unwrap();
+        let result = search_channels(&conn, filters("", view_type::FAVORITES, None)).unwrap();
+        assert_eq!(names(&result), vec!["Jumanji 4K [MULTI-SUB]"]);
+    }
 }

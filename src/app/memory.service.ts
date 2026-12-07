@@ -9,7 +9,12 @@ import { invoke } from "@tauri-apps/api/core";
 import { SortType } from "./models/sortType";
 import { LAST_SEEN_VERSION } from "./models/localStorage";
 import { SetNodeDTO } from "./models/setNodeDTO";
+import { Filters } from "./models/filters";
 
+/**
+ * Service pour partager le contexte de recherche entre l'accueil et la page de détail.
+ * Permet de restaurer la recherche préfiltrée quand on revient de la page de détail.
+ */
 @Injectable({
   providedIn: "root",
 })
@@ -38,6 +43,12 @@ export class MemoryService {
   public XtreamSourceIds: Set<number> = new Set();
   public ModalRef?: NgbModalRef;
   public Watched_epgs: Set<string> = new Set();
+  /** Filtres de recherche courants de l'accueil (mis à jour par HomeComponent).
+   *  Permet aux tuiles de sauvegarder le contexte avant d'ouvrir une page de détail. */
+  public currentFilters?: Filters;
+  /** Contexte de recherche sauvegardé avant d'ouvrir la page de détail d'un film.
+   *  Consommé (et vidé) par HomeComponent au retour pour restaurer la recherche. */
+  public MovieContext?: Filters;
   private downloadingChannels: Map<number, [number, Subject<boolean>]> = new Map();
   public LoadingNotification: boolean = false;
   public AppVersion?: string;

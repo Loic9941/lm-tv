@@ -15,6 +15,7 @@ LM TV is a fast and powerful IPTV player for your desktop, carefully crafted to 
 - Make your own custom channels
 - Share your custom channels with friends
 - Re-stream channels to friends or other devices (phone, tv)
+- Movie details page (synopsis, rating, cast, trailer, resume) from your Xtream provider or TMDB 🎬
 
 ## Prerequisites
 If you are on Windows or use the flatpak on Linux; SKIP THIS PART. 
@@ -95,6 +96,14 @@ Why disabling:
   - If the stream often drops completely. It will prevent the stream from jumping too far ahead/behind
   - If you have a good internet/provider and want lower latency
   - Can prevent some weird bugs/slowdowns
+
+**TMDB API key**
+
+Optional. Without a key, only Xtream sources provide movie details (synopsis, rating, cast).
+Add a free TMDB API key (v3) in Settings to get details for M3U movies too.
+
+## Development
+Developer documentation (architecture, features, known issues) lives in [`docs/`](docs/README.md).
 
 ## License
 

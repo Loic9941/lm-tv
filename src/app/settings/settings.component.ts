@@ -94,6 +94,8 @@ export class SettingsComponent {
       if (this.settings.enable_hwdec == undefined) this.settings.enable_hwdec = true;
       if (this.settings.always_ask_save == undefined) this.settings.always_ask_save = false;
       if (this.settings.enable_gpu == undefined) this.settings.enable_gpu = false;
+      if (this.settings.enable_livestreams == undefined) this.settings.enable_livestreams = true;
+      if (this.settings.enable_movies == undefined) this.settings.enable_movies = true;
     });
   }
 

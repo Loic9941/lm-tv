@@ -15,6 +15,17 @@
   <div class="channel-overlay">
     <div class="channel-title">{{ channel?.name }}</div>
   </div>
+  <!-- Sélecteur de version (langue/qualité) : films regroupés uniquement.
+       Hors navigation clavier (tabindex -1) pour ne pas casser le focus des tuiles. -->
+  <button *ngIf="hasVariants()" type="button" tabindex="-1" class="variant-pill"
+    [matMenuTriggerFor]="variantMenu" (click)="openVariants($event)" (keyup.enter)="$event.stopPropagation()"
+    [attr.aria-label]="'Version: ' + channel?.variant_label + ' (' + channel?.variant_count + ' versions)'">
+    <span>{{ channel?.variant_label }}</span>
+    <span class="variant-count">{{ channel?.variant_count }}</span>
+    <svg fill="currentColor" viewBox="0 0 24 24" class="variant-caret">
+      <path d="M7,10L12,15L17,10H7Z" />
+    </svg>
+  </button>
   <div class="channel-badges">
     <svg *ngIf="channel?.tv_archive === true" fill="currentColor" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"
       class="archive-icon">
@@ -31,7 +42,16 @@
 </div>
 
 <div style="visibility: hidden; position: fixed" [style.left.px]="menuTopLeftPosition.x"
-  [style.top.px]="menuTopLeftPosition.y" [matMenuTriggerFor]="rightMenu"></div>
+  [style.top.px]="menuTopLeftPosition.y" [matMenuTriggerFor]="rightMenu" #contextTrigger="matMenuTrigger"></div>
+
+<mat-menu #variantMenu="matMenu" class="variant-menu">
+  <div *ngIf="variants.length == 0" class="variant-loading">Loading…</div>
+  <button mat-menu-item *ngFor="let variant of variants" (click)="selectVariant(variant)"
+    [class.variant-selected]="variant.id == channel?.id">
+    <span class="variant-item-label">{{ variant.variant_label }}</span>
+    <span class="variant-item-name">{{ variant.name }}</span>
+  </button>
+</mat-menu>
 
 <mat-menu #rightMenu="matMenu">
   <ng-template matMenuContent let-item="item">

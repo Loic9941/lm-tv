@@ -3,6 +3,7 @@ import { ActivatedRoute, Router } from "@angular/router";
 import { invoke } from "@tauri-apps/api/core";
 import { Channel } from "../models/channel";
 import { MovieMetadata } from "../models/movieMetadata";
+import { WatchProgress } from "../models/watchProgress";
 import { ErrorService } from "../error.service";
 import { ToastrService } from "ngx-toastr";
 import { Subscription } from "rxjs";
@@ -23,7 +24,13 @@ import { Subscription } from "rxjs";
 export class MovieDetailsComponent implements OnInit, OnDestroy {
   channel?: Channel;
   metadata?: MovieMetadata;
+  /** Progression de lecture (phase 4) : undefined tant que non chargée. */
+  progress?: WatchProgress;
   loading = true;
+  /** Toutes les versions du film (langues/qualités), dont `channel`. */
+  variants: Channel[] = [];
+  /** Vrai tant que mpv tourne (`invoke("play")` non résolu). */
+  playing = false;
   metadataError = false;
   channelError?: string;
   showPoster = true;
@@ -73,8 +80,45 @@ export class MovieDetailsComponent implements OnInit, OnDestroy {
       this.loading = false;
       return;
     }
+    // Progression chargée à l'ouverture, puis à la fin de chaque lecture
+    // (`startPlayback`). Pas de mise à jour pendant la lecture.
+    this.loadProgress();
+    this.loadVariants();
     await this.loadMetadata(false);
     this.loading = false;
+  }
+
+  /** Versions du film (non bloquant). Vide ou une seule = pas de sélecteur. */
+  async loadVariants(): Promise<void> {
+    if (!this.channel?.id) return;
+    try {
+      this.variants = await invoke("get_movie_variants", { channelId: this.channel.id });
+    } catch (e) {
+      console.error(e);
+      this.variants = [];
+    }
+  }
+
+  /**
+   * Change la version lancée par Play/Restart. Métadonnées, favori et
+   * progression sont partagés par toutes les versions : rien à recharger.
+   */
+  selectVariant(variant: Channel): void {
+    if (this.playing || variant.id == this.channel?.id) return;
+    this.channel = { ...variant, favorite: this.channel?.favorite ?? variant.favorite };
+  }
+
+  /** Progression de lecture (phase 4) : jamais bloquante. */
+  async loadProgress(): Promise<void> {
+    if (!this.channel?.id) return;
+    try {
+      this.progress = ((await invoke("get_watch_progress", {
+        channelId: this.channel.id,
+      })) as WatchProgress | null) ?? undefined;
+    } catch (e) {
+      console.error(e);
+      this.progress = undefined;
+    }
   }
 
   /** `refresh: true` contourne le cache backend (30 jours). */
@@ -104,15 +148,90 @@ export class MovieDetailsComponent implements OnInit, OnDestroy {
     await this.loadMetadata(true);
   }
 
-  /** Lecture : même flux que la tuile (mpv externe + historique). */
+  /**
+   * Lecture : même flux que la tuile (mpv externe + historique). Pendant la
+   * lecture, le bouton devient « Stop » : un second clic ferme mpv au lieu de
+   * lancer une autre instance (deux connexions sur le même compte font souvent
+   * refuser la lecture par le fournisseur).
+   */
   async play(): Promise<void> {
+    if (this.playing) {
+      await this.stopPlayback();
+      return;
+    }
+    await this.startPlayback();
+  }
+
+  private async stopPlayback(): Promise<void> {
     if (!this.channel) return;
     try {
-      await invoke("play", { channel: this.channel, record: false, recordPath: null });
-      invoke("add_last_watched", { id: this.channel.id }).catch((e) => console.error(e));
+      await invoke("cancel_play", { sourceId: this.channel.source_id, channelId: this.channel.id });
     } catch (e) {
       this.error.handleError(e);
     }
+  }
+
+  /** Lecture depuis le début (ignore la reprise mpv). */
+  async playFromStart(): Promise<void> {
+    await this.startPlayback(0);
+  }
+
+  /**
+   * `invoke("play")` ne rend la main qu'à la fermeture de mpv. On recharge alors
+   * la progression écrite pendant la lecture (libellé Resume, barre).
+   */
+  private async startPlayback(startFromSec?: number): Promise<void> {
+    if (!this.channel || this.playing) return;
+    // Progression enregistrée sur une autre version : mpv ne la connaît pas (sa
+    // reprise est indexée par URL), on lui passe donc la position.
+    if (
+      startFromSec == undefined &&
+      this.canResume &&
+      this.progress?.channel_id != this.channel.id
+    ) {
+      startFromSec = this.progress?.position_sec;
+    }
+    this.playing = true;
+    try {
+      await invoke("play", {
+        channel: this.channel,
+        record: false,
+        recordPath: null,
+        startFromSec: startFromSec ?? null,
+      });
+      invoke("add_last_watched", { id: this.channel.id }).catch((e) => console.error(e));
+    } catch (e) {
+      this.error.handleError(e);
+    } finally {
+      this.playing = false;
+    }
+    await this.loadProgress();
+  }
+
+  /**
+   * Bande-annonce (phase 5) : YouTube résolu par yt-dlp dans mpv.
+   *
+   * Limite connue v1 : la lecture n'est pas suivie par `cancel_play` (aucun
+   * jeton source/canal) — elle s'arrête en fermant la fenêtre mpv. Pas
+   * d'historique non plus : `add_last_watched` n'est appelé que par `play()`.
+   */
+  async playTrailer(): Promise<void> {
+    const key = this.metadata?.trailer_key;
+    if (!key || !this.hasTrailer) return;
+    try {
+      await invoke("play_trailer", {
+        url: `https://www.youtube.com/watch?v=${key}`,
+        title: `${this.title} (Trailer)`,
+      });
+    } catch (e) {
+      this.error.handleError(e, `Failed to play the trailer of "${this.title}"`);
+    }
+  }
+
+  /** Bouton « Play trailer » : uniquement pour les bandes-annonces YouTube. */
+  get hasTrailer(): boolean {
+    const trailer = this.metadata;
+    return !!trailer?.trailer_key && trailer.trailer_site == "YouTube";
   }
 
   async favorite(): Promise<void> {
@@ -173,6 +292,52 @@ export class MovieDetailsComponent implements OnInit, OnDestroy {
     const rating = this.metadata?.rating;
     if (rating == null || rating <= 0) return undefined;
     return rating.toFixed(1);
+  }
+
+  /**
+   * Progression affichable : undefined si inconnue ou film terminé (> 95 %).
+   * Le backend fige déjà la position à la fin, on se protège quand même.
+   */
+  get progressRatio(): number | undefined {
+    const { position_sec, duration_sec } = this.progress ?? {};
+    if (
+      position_sec == null ||
+      duration_sec == null ||
+      duration_sec <= 0 ||
+      position_sec <= 0
+    ) {
+      return undefined;
+    }
+    const ratio = position_sec / duration_sec;
+    return ratio >= 0.95 ? undefined : Math.min(ratio, 1);
+  }
+
+  /** Pourcentage pour la barre de progression. */
+  get progressPercent(): number | undefined {
+    const ratio = this.progressRatio;
+    return ratio == null ? undefined : Math.round(ratio * 1000) / 10;
+  }
+
+  /** Vrai si le bouton doit afficher « Resume » plutôt que « Play ». */
+  get canResume(): boolean {
+    return this.progressRatio != null;
+  }
+
+  /** « from HH:MM:SS » (ou « H:MM:SS ») pour l'étiquette Resume. */
+  get resumeHint(): string | undefined {
+    const position = this.progress?.position_sec;
+    if (position == null) return undefined;
+    return `from ${MovieDetailsComponent.formatTime(position)}`;
+  }
+
+  /** Secondes → « HH:MM:SS » (helper local, phase 4). */
+  static formatTime(seconds: number): string {
+    const total = Math.max(0, Math.floor(seconds));
+    const h = Math.floor(total / 3600);
+    const m = Math.floor((total % 3600) / 60);
+    const s = total % 60;
+    const pad = (n: number) => n.toString().padStart(2, "0");
+    return `${pad(h)}:${pad(m)}:${pad(s)}`;
   }
 
   /** Initiales (2 lettres max) pour le fallback des photos de casting. */

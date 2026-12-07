@@ -52,7 +52,10 @@ export class ChannelTileComponent implements OnDestroy, AfterViewInit {
   @Input() channel?: Channel;
   @Input() id!: number;
   @Input() viewMode: number = 0;
-  @ViewChild(MatMenuTrigger, { static: true }) matMenuTrigger!: MatMenuTrigger;
+  // Référence nommée : la tuile a aussi un déclencheur pour le menu des versions.
+  @ViewChild("contextTrigger", { static: true, read: MatMenuTrigger }) matMenuTrigger!: MatMenuTrigger;
+  /** Versions du film (chargées à l'ouverture du sélecteur). */
+  variants: Channel[] = [];
   menuTopLeftPosition = { x: 0, y: 0 };
   showImage: boolean = true;
   starting: boolean = false;
@@ -112,8 +115,13 @@ export class ChannelTileComponent implements OnDestroy, AfterViewInit {
     this.starting = false;
   }
 
-  /** Ouvre la page de détail d'un film (`/movie/:id`). */
+  /** Ouvre la page de détail d'un film (`/movie/:id`).
+   *  Le contexte de recherche est sauvegardé pour pouvoir y revenir. */
   openDetails() {
+    // Sauvegarder une copie des filtres courants pour le retour
+    if (this.memory.currentFilters) {
+      this.memory.MovieContext = { ...this.memory.currentFilters };
+    }
     this.router.navigate(["/movie", this.channel!.id]);
   }
 
@@ -166,6 +174,34 @@ export class ChannelTileComponent implements OnDestroy, AfterViewInit {
     if (this.memory.currentContextMenu?.menuOpen) this.memory.currentContextMenu.closeMenu();
     this.memory.currentContextMenu = this.matMenuTrigger;
     this.matMenuTrigger.openMenu();
+  }
+
+  /** Film proposé en plusieurs versions (langues/qualités). */
+  hasVariants(): boolean {
+    return this.isMovie() && (this.channel?.variant_count ?? 0) > 1;
+  }
+
+  /** Ouvre le sélecteur sans déclencher le clic de la tuile (fiche/lecture). */
+  async openVariants(event: Event) {
+    event.stopPropagation();
+    if (!this.channel?.id) return;
+    try {
+      this.variants = await invoke("get_movie_variants", { channelId: this.channel.id });
+    } catch (e) {
+      this.error.handleError(e, "Failed to load the versions of this movie");
+    }
+  }
+
+  /**
+   * La carte représente désormais la version choisie : son clic ouvre la fiche
+   * (et la lecture) de cette version. Le choix n'est pas mémorisé (hors périmètre).
+   */
+  selectVariant(variant: Channel) {
+    this.channel = {
+      ...variant,
+      variant_count: this.channel?.variant_count,
+    };
+    this.showImage = true;
   }
 
   onError(event: Event) {

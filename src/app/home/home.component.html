@@ -74,21 +74,24 @@
   <div class="content-area">
     <!-- Chips filtres (remplacent les switches rectangulaires) — masquées en
          mode browse : la navigation clavier passe alors de ViewMode aux tuiles -->
-    <div class="filter-chips" *ngIf="filtersVisible() && !isBrowseMode()" @fadeInOut>
-      <label class="filter-chip">
+    <div class="filter-chips" *ngIf="filtersVisible() && !isBrowseMode() && filterBarVisible()"
+      @fadeInOut>
+      <!-- Puces masquées si le type est désactivé dans Settings ; barre entière
+           retirée s'il ne reste qu'un type. IDs filter-N contigus (filterId). -->
+      <label class="filter-chip" *ngIf="liveStreamsEnabled">
         <input [(ngModel)]="chkLiveStream" (ngModelChange)="updateMediaTypes(mediaTypeEnum.livestream)"
-          class="filter-chip-input" id="filter-0" type="checkbox" />
+          class="filter-chip-input" [id]="filterId(mediaTypeEnum.livestream)" type="checkbox" />
         <span class="filter-chip-label">Livestreams</span>
       </label>
-      <label class="filter-chip">
+      <label class="filter-chip" *ngIf="moviesEnabled">
         <input [(ngModel)]="chkMovie" (ngModelChange)="updateMediaTypes(mediaTypeEnum.movie)"
-          class="filter-chip-input" id="filter-1" type="checkbox" />
+          class="filter-chip-input" [id]="filterId(mediaTypeEnum.movie)" type="checkbox" />
         <span *ngIf="anyXtream()" class="filter-chip-label">Movies/Vods</span>
         <span *ngIf="!anyXtream()" class="filter-chip-label">Movies/Vods/Series</span>
       </label>
       <label *ngIf="anyXtream()" class="filter-chip">
         <input [(ngModel)]="chkSerie" (ngModelChange)="updateMediaTypes(mediaTypeEnum.serie)"
-          class="filter-chip-input" id="filter-2" type="checkbox" />
+          class="filter-chip-input" [id]="filterId(mediaTypeEnum.serie)" type="checkbox" />
         <span class="filter-chip-label">Series</span>
       </label>
     </div>

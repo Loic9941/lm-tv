@@ -60,14 +60,51 @@
           <span class="genre-chip" *ngFor="let genre of metadata?.genres">{{ genre }}</span>
         </div>
 
+        <!-- Versions du film (langues/qualités) : la version choisie est celle
+             que lancent Play/Restart. Verrouillé pendant la lecture. -->
+        <div class="version-chips" *ngIf="variants.length > 1" role="radiogroup" aria-label="Version">
+          <span class="version-chips-label">Version</span>
+          <button type="button" class="version-chip" *ngFor="let variant of variants"
+            [class.selected]="variant.id == channel?.id" [disabled]="playing" role="radio"
+            [attr.aria-checked]="variant.id == channel?.id" [ngbTooltip]="variant.name ?? ''"
+            (click)="selectVariant(variant)">
+            {{ variant.variant_label }}
+          </button>
+        </div>
+
         <!-- Actions : Lecture (primaire), Favori, Rafraîchir -->
         <div class="movie-actions">
           <button id="playButton" #playButton class="btn btn-primary btn-lg play-button" (click)="play()" autofocus>
-            <svg fill="currentColor" viewBox="0 0 24 24" class="action-icon">
+            <svg *ngIf="playing" fill="currentColor" viewBox="0 0 24 24" class="action-icon">
+              <title>stop</title>
+              <path d="M18,18H6V6H18V18Z" />
+            </svg>
+            <svg *ngIf="!playing" fill="currentColor" viewBox="0 0 24 24" class="action-icon">
               <title>play</title>
               <path d="M8,5.14V19.14L19,12.14L8,5.14Z" />
             </svg>
-            <span>Play</span>
+            <span>{{ playing ? "Stop" : canResume ? "Resume" : "Play" }}</span>
+          </button>
+          <span class="resume-hint" *ngIf="canResume && !playing">{{ resumeHint }}</span>
+          <button id="restartButton" class="btn btn-outline-secondary action-button" *ngIf="canResume && !playing"
+            (click)="playFromStart()" ngbTooltip="Play from the beginning">
+            <svg fill="currentColor" viewBox="0 0 24 24" class="action-icon">
+              <title>restart</title>
+              <path
+                d="M12,5V1L7,6L12,11V7A6,6 0 0,1 18,13A6,6 0 0,1 12,19A6,6 0 0,1 6,13H4A8,8 0 0,0 12,21A8,8 0 0,0 20,13A8,8 0 0,0 12,5Z" />
+            </svg>
+            <span>Restart</span>
+          </button>
+          <!-- Bande-annonce YouTube (phase 5) : masquée si absente ou si le
+               fournisseur n'est pas YouTube (seul cas supporté par le backend). -->
+          <button class="btn btn-outline-secondary action-button" *ngIf="hasTrailer"
+            (click)="playTrailer()" ngbTooltip="Play the YouTube trailer">
+            <svg fill="currentColor" viewBox="0 0 24 24" class="action-icon">
+              <title>trailer</title>
+              <path
+                d="M10,15L15.19,12L10,9V15M21.56,7.17C21.69,7.64 21.78,8.27 21.84,9.07C21.91,9.87 21.94,10.57 21.94,11.19L22,12C22,14.19 21.84,15.8 21.56,16.83C21.31,17.73 20.73,18.31 19.83,18.56C19.36,18.69 18.5,18.78 17.18,18.84C15.88,18.91 14.69,18.94 13.59,18.94L12,19C7.81,19 5.2,18.84 4.17,18.56C3.27,18.31 2.69,17.73 2.44,16.83C2.31,16.36 2.22,15.73 2.16,14.93C2.09,14.13 2.06,13.43 2.06,12.81L2,12C2,9.81 2.16,8.2 2.44,7.17C2.69,6.27 3.27,5.69 4.17,5.44C4.64,5.31 5.5,5.22 6.82,5.16C8.12,5.09 9.31,5.06 10.41,5.06L12,5C16.19,5 18.8,5.16 19.83,5.44C20.73,5.69 21.31,6.27 21.56,7.17Z" />
+            </svg>
+            <span>Play trailer</span>
           </button>
           <button class="btn btn-outline-secondary action-button" (click)="favorite()"
             [ngbTooltip]="channel?.favorite ? 'Remove from favorites' : 'Add to favorites'">
@@ -88,6 +125,15 @@
             </svg>
             <span>Refresh</span>
           </button>
+        </div>
+
+        <!-- Barre de progression (phase 4) : masquée si film terminé/inconnu.
+             mpv reprend lui-même via --save-position-on-quit (pas de seek). -->
+        <div class="watch-progress" *ngIf="progressPercent != null">
+          <div class="progress-track">
+            <div class="progress-fill" [style.width.%]="progressPercent"></div>
+          </div>
+          <span class="progress-label">{{ progressPercent }}%</span>
         </div>
       </div>
     </div>

@@ -190,7 +190,9 @@ pub async fn get_xtream(mut source: Source, wipe: bool) -> Result<()> {
     }
     if wipe {
         sql::restore_preserve(&tx, source.id.context("no source id")?, channel_preserve)?;
+        sql::restore_movie_data(&tx, source.id.context("no source id")?)?;
     }
+    sql::compute_variant_groups(&tx, source.id.context("no source id")?)?;
     sql::analyze(&tx)?;
     tx.commit()?;
     Ok(())
@@ -282,6 +284,9 @@ fn convert_xtream_live_to_channel(
         season_id: None,
         episode_num: None,
         hidden: Some(false),
+        variant_group: None,
+        variant_count: None,
+        variant_label: None,
     })
 }
 
@@ -506,6 +511,9 @@ fn episode_to_channel(
         favorite: false,
         tv_archive: None,
         hidden: Some(false),
+        variant_group: None,
+        variant_count: None,
+        variant_label: None,
     })
 }
 

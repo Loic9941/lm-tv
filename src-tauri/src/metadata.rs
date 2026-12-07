@@ -1,3 +1,4 @@
+use std::sync::LazyLock;
 use std::time::Duration;
 
 use crate::log;
@@ -24,13 +25,24 @@ pub struct CleanedName {
 }
 
 /// Remove `tag` when it appears as a standalone token (separated by spaces,
-/// `|`, `,`, `-`, `.` or `_`), case-insensitively.
+/// `|`, `,`, `-`, `.` or `_`).
+///
+/// Les tags alphabétiques courts (≤ 3 lettres : `DE`, `EN`, `ES`, `IT`…) ne
+/// sont retirés qu'en **majuscules**. Sinon, des mots de titres disparaîtraient
+/// (« Le Dîner de cons », « Il était une fois en Amérique »). Les autres tags
+/// (`FRENCH`, `1080p`, `x264`…) sont insensibles à la casse.
 fn strip_standalone_token(working: &str, tag: &str) -> String {
     let upper_tag = tag.to_uppercase();
+    let case_sensitive = tag.chars().count() <= 3 && tag.chars().all(|c| c.is_alphabetic());
     working
         .split(|c: char| !(c.is_alphanumeric() || c == '-'))
         .map(|token| {
-            if token.to_uppercase() == upper_tag {
+            let matches = if case_sensitive {
+                token == upper_tag
+            } else {
+                token.to_uppercase() == upper_tag
+            };
+            if matches {
                 ""
             } else {
                 token
@@ -40,8 +52,82 @@ fn strip_standalone_token(working: &str, tag: &str) -> String {
         .join(" ")
 }
 
+/// Codes langue/pays utilisés comme préfixe de catégorie par les fournisseurs
+/// (« AR| Titre », « FR - Titre », « EN: Titre »).
+const CATEGORY_PREFIX_CODES: &[&str] = &[
+    "AR", "FR", "EN", "UK", "US", "DE", "IT", "ES", "PT", "BR", "NL", "BE", "TR", "RU", "PL",
+    "IN", "PK", "KR", "JP", "CN", "AF", "AL", "GR", "RO", "SE", "NO", "DK", "FI", "CA", "QC",
+    "MA", "DZ", "TN", "EG", "LB", "IR", "IL", "EX", "VOD", "MULTI", "4K", "HD", "FHD", "UHD",
+];
+
+/// Retire un préfixe de catégorie en tête de nom :
+/// - `XX| Titre` / `4K-AR| Titre` : codes courts en majuscules suivis de `|` ;
+/// - `FR - Titre` / `EN: Titre` : uniquement pour un code connu, pour ne pas
+///   couper un vrai titre (« Mission - Impossible »).
+fn strip_category_prefix(working: &str) -> String {
+    static PIPE_PREFIX: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"^\s*(?:[A-Z0-9+]{1,4}\s*[-_ ]\s*){0,2}[A-Z0-9+]{1,4}\s*\|\s*").unwrap()
+    });
+    static CODE_PREFIX: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"^\s*([\p{L}0-9+]{2,5})\s*[-:]\s+").unwrap());
+    let mut result = PIPE_PREFIX.replace(working, "").to_string();
+    if let Some(caps) = CODE_PREFIX.captures(&result) {
+        let code = caps[1].to_uppercase();
+        if CATEGORY_PREFIX_CODES.contains(&code.as_str()) {
+            result = result[caps[0].len()..].to_string();
+        }
+    }
+    if result.trim().is_empty() {
+        working.to_string()
+    } else {
+        result
+    }
+}
+
+/// Tags de version reconnus dans un nom (affichés dans le sélecteur de version).
+const VARIANT_TAGS: &[&str] = &[
+    "MULTI-SUB-AUDIO", "MULTI-SUB", "MULTISUB", "MULTI", "VOSTFR", "VOSTF", "VFQ", "VFF", "VF",
+    "VO", "SUB", "SUBBED", "DUB", "DUBBED", "4K", "UHD", "FHD", "HDR", "3D",
+];
+
+/// Libellé court d'une version : codes du préfixe de catégorie (« AR », « 4K ·
+/// AR ») puis tags reconnus dans le nom (« MULTI-SUB », « 4K »…). Sans rien de
+/// reconnaissable : « Original ».
+pub fn variant_label(name: &str) -> String {
+    static PREFIX: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"^\s*((?:[A-Z0-9+]{1,4}\s*[-_ ]\s*){0,2}[A-Z0-9+]{1,4})\s*\|").unwrap()
+    });
+    let mut parts: Vec<String> = Vec::new();
+    let mut push = |part: String| {
+        if !parts.contains(&part) {
+            parts.push(part);
+        }
+    };
+    let rest = match PREFIX.captures(name) {
+        Some(caps) => {
+            caps[1]
+                .split(|c: char| c == '-' || c == '_' || c.is_whitespace())
+                .filter(|t| !t.is_empty())
+                .for_each(|t| push(t.to_uppercase()));
+            &name[caps[0].len()..]
+        }
+        None => name,
+    };
+    for token in rest.split(|c: char| !(c.is_alphanumeric() || c == '-')) {
+        let upper = token.to_uppercase();
+        if VARIANT_TAGS.contains(&upper.as_str()) && (token.len() > 3 || token == upper) {
+            push(upper);
+        }
+    }
+    if parts.is_empty() {
+        "Original".to_string()
+    } else {
+        parts.join(" · ")
+    }
+}
+
 pub fn clean_movie_name(raw: &str) -> CleanedName {
-    let mut working = raw.trim().to_string();
+    let mut working = strip_category_prefix(raw.trim());
 
     // 1. Extract year from (1999), [1999] or a trailing standalone token.
     let mut year: Option<u16> = None;
@@ -81,10 +167,15 @@ pub fn clean_movie_name(raw: &str) -> CleanedName {
     // 3. Strip language / country / source tags (standalone tokens only).
     let language_tags = [
         "TRUEFRENCH", "FRENCH", "VOSTFR", "VFQ", "VFI", "VOSTF", "ITALIAN", "SPANISH", "DUBBED",
-        "SUBBED", "MULTI", "ITA", "FRA", "FR", "VF", "IT", "EN", "ENG", "ES", "DE",
+        "SUBBED", "MULTI", "MULTI-SUB", "MULTISUB", "ITA", "FRA", "FR", "VF", "IT", "EN", "ENG",
+        "ES", "DE", "AR",
     ];
+    // Un tag qui serait tout le titre (« IT », « UP ») est conservé.
     for tag in language_tags {
-        working = strip_standalone_token(&working, tag);
+        let stripped = strip_standalone_token(&working, tag);
+        if !stripped.trim().is_empty() {
+            working = stripped;
+        }
     }
 
     // 4. Strip quality / codec / source tokens (standalone tokens only).
@@ -94,7 +185,10 @@ pub fn clean_movie_name(raw: &str) -> CleanedName {
         "FHD", "UHD", "HDR", "HD",
     ];
     for tag in quality_tags {
-        working = strip_standalone_token(&working, tag);
+        let stripped = strip_standalone_token(&working, tag);
+        if !stripped.trim().is_empty() {
+            working = stripped;
+        }
     }
 
     // 5. Normalize.
@@ -162,6 +256,9 @@ struct TmdbSearchResult {
     release_date: Option<String>,
     #[serde(default)]
     popularity: Option<f64>,
+    /// "/abc.jpg" : comparé à l'image du canal (souvent l'affiche TMDB elle-même).
+    #[serde(default)]
+    poster_path: Option<String>,
 }
 
 /// Score de similarité entre le titre recherché et un résultat TMDB
@@ -306,65 +403,155 @@ struct TmdbVideoEntry {
     video_type: Option<String>,
 }
 
+/// Similarité minimale du titre (0..1, avant bonus année/popularité) pour
+/// accepter un résultat TMDB. En dessous, mieux vaut « pas de fiche » qu'une
+/// mauvaise fiche : « AR Hunger » ne doit pas devenir « Catching Fire ».
+const MIN_TITLE_SIMILARITY: f64 = 0.5;
+
+/// Candidat TMDB noté.
+struct RankedCandidate {
+    id: i64,
+    label: String,
+    similarity: f64,
+    /// L'affiche TMDB du candidat est l'image du canal : correspondance certaine.
+    poster_match: bool,
+    score: f64,
+}
+
+/// Chemin d'affiche TMDB (« /abc.jpg ») si l'image du canal est hébergée par
+/// TMDB (`https://image.tmdb.org/t/p/w500/abc.jpg`), cas de la plupart des
+/// fournisseurs.
+fn tmdb_poster_path(image: Option<&str>) -> Option<String> {
+    let rest = image?.split("image.tmdb.org/t/p/").nth(1)?;
+    let path = &rest[rest.find('/')?..];
+    Some(path.to_string()).filter(|p| p.len() > 1)
+}
+
+/// Note et trie (meilleur d'abord) les résultats d'une recherche TMDB.
+/// score = similarité du titre ± 0.25 selon l'année + popularité (sans année).
+fn rank_candidates(
+    query: &str,
+    year: Option<u16>,
+    poster: Option<&str>,
+    results: Vec<TmdbSearchResult>,
+) -> Vec<RankedCandidate> {
+    let mut ranked: Vec<RankedCandidate> = results
+        .into_iter()
+        .filter_map(|r| {
+            let id = r.id?;
+            let similarity = title_similarity(query, &r);
+            let year_boost = match (year, r.release_date.as_deref().and_then(|d| d.get(..4))) {
+                (Some(y), Some(d)) if d.parse::<u16>().ok() == Some(y) => 0.25,
+                (Some(_), Some(_)) => -0.25,
+                _ => 0.0,
+            };
+            // Sans année dans le nom, la popularité TMDB départage légèrement
+            // les ex-aequo (le film le plus connu gagne).
+            let popularity_boost = if year.is_none() {
+                r.popularity.unwrap_or(0.0).min(500.0) / 5000.0
+            } else {
+                0.0
+            };
+            let label = format!(
+                "{} / {} ({})",
+                r.title.as_deref().or(r.name.as_deref()).unwrap_or("?"),
+                r.original_title.as_deref().or(r.original_name.as_deref()).unwrap_or("?"),
+                r.release_date.as_deref().and_then(|d| d.get(..4)).unwrap_or("????"),
+            );
+            let poster_match = poster.is_some() && r.poster_path.as_deref() == poster;
+            let poster_boost = if poster_match { 1.0 } else { 0.0 };
+            Some(RankedCandidate {
+                id,
+                label,
+                similarity,
+                poster_match,
+                score: similarity + year_boost + popularity_boost + poster_boost,
+            })
+        })
+        .collect();
+    ranked.sort_by(|a, b| b.score.partial_cmp(&a.score).unwrap_or(std::cmp::Ordering::Equal));
+    ranked
+}
+
+/// Meilleur candidat dont le titre est assez proche, avec logs du classement.
+fn pick_candidate(
+    query: &str,
+    year: Option<u16>,
+    poster: Option<&str>,
+    results: Vec<TmdbSearchResult>,
+    attempt: &str,
+) -> Option<i64> {
+    let ranked = rank_candidates(query, year, poster, results);
+    eprintln!(
+        "[metadata] TMDB {attempt}: {} result(s) for {query:?} (year {year:?})",
+        ranked.len()
+    );
+    for c in ranked.iter().take(5) {
+        eprintln!(
+            "[metadata]   {:.3} (title {:.3}{}) #{} {}",
+            c.score,
+            c.similarity,
+            if c.poster_match { ", same poster" } else { "" },
+            c.id,
+            c.label
+        );
+    }
+    let best = ranked
+        .into_iter()
+        .find(|c| c.poster_match || c.similarity >= MIN_TITLE_SIMILARITY);
+    match &best {
+        Some(c) => eprintln!("[metadata]   -> picked #{} {}", c.id, c.label),
+        None => eprintln!(
+            "[metadata]   -> no candidate reaches title similarity {MIN_TITLE_SIMILARITY}"
+        ),
+    }
+    best.map(|c| c.id)
+}
+
 async fn tmdb_search_movie(
     client: &Client,
     api_key: &str,
     query: &str,
     year: Option<u16>,
+    poster: Option<&str>,
     language: &str,
 ) -> Result<Option<i64>> {
-    let build_url = |year: Option<String>| -> Result<reqwest::Url> {
+    let fetch = |year: Option<u16>, language: String| async move {
         let mut url = reqwest::Url::parse(&format!("{TMDB_BASE_URL}/search/movie"))?;
         url.query_pairs_mut()
             .append_pair("query", query)
-            .append_pair("language", language)
+            .append_pair("language", &language)
             .append_pair("api_key", api_key);
         if let Some(year) = year {
-            url.query_pairs_mut().append_pair("year", &year);
+            url.query_pairs_mut().append_pair("year", &year.to_string());
         }
-        Ok(url)
-    };
-    let fetch = |url: reqwest::Url| async move {
+        // `without_url` : l'URL contient la clé API, elle ne doit pas finir dans les logs.
         client
             .get(url)
             .send()
-            .await?
+            .await
+            .map_err(|e| e.without_url())?
             .json::<TmdbSearchResponse>()
             .await
             .map(|r| r.results)
+            .map_err(|e| anyhow::Error::from(e.without_url()))
     };
-    // Le premier résultat n'est pas toujours le bon film (TMDB ordonne par
-    // popularité : « Jumanji 4k » peut matcher « Jumanji: Open World »).
-    // On compare les meilleurs candidats au titre recherché avant de trancher.
-    let pick = |results: Vec<TmdbSearchResult>| -> Option<i64> {
-        results
-            .into_iter()
-            .filter(|r| r.id.is_some())
-            .map(|r| {
-                let similarity = title_similarity(query, &r);
-                let year_boost = match (year, r.release_date.as_deref().and_then(|d| d.get(..4))) {
-                    (Some(y), Some(d)) if d.parse::<u16>().ok() == Some(y) => 0.25,
-                    (Some(_), Some(_)) => -0.25,
-                    _ => 0.0,
-                };
-                // Sans année dans le nom, la popularité TMDB départage
-                // légèrement les ex-aequo (le film le plus connu gagne).
-                let popularity_boost = if year.is_none() {
-                    r.popularity.unwrap_or(0.0).min(500.0) / 5000.0
-                } else {
-                    0.0
-                };
-                (similarity + year_boost + popularity_boost, r.id.unwrap())
-            })
-            .max_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal))
-            .map(|(_, id)| id)
-    };
-    let year_str = year.map(|y| y.to_string());
-    if let Some(id) = pick(fetch(build_url(year_str.clone())?).await?) {
-        return Ok(Some(id));
+    // Les titres renvoyés sont localisés dans `language` (« Hunger Games » en
+    // fr). Un nom IPTV anglais d'un film étranger (« Parasite » / 기생충) ne
+    // correspond alors ni au titre localisé ni au titre original : on retente
+    // avec les titres anglais. L'id TMDB ne dépend pas de la langue.
+    let mut attempts: Vec<(Option<u16>, String, String)> = Vec::new();
+    if year.is_some() {
+        attempts.push((year, language.to_string(), format!("search {language} + year")));
     }
-    if year_str.is_some() {
-        if let Some(id) = pick(fetch(build_url(None)?).await?) {
+    attempts.push((None, language.to_string(), format!("search {language}")));
+    if language != "en" {
+        attempts.push((None, "en".to_string(), "search en (fallback)".to_string()));
+    }
+    for (attempt_year, attempt_language, label) in attempts {
+        let results = fetch(attempt_year, attempt_language).await?;
+        // L'année reste un critère de score même quand la recherche est sans année.
+        if let Some(id) = pick_candidate(query, year, poster, results, &label) {
             return Ok(Some(id));
         }
     }
@@ -496,6 +683,43 @@ fn json_string(value: &Option<Value>) -> Option<String> {
         .filter(|s| !s.is_empty())
 }
 
+/// Première chaîne non vide d'une valeur JSON qui est soit une chaîne, soit un
+/// tableau de chaînes (les panels Xtream renvoient `backdrop_path` sous forme de
+/// tableau d'URLs).
+fn json_first_string(value: &Option<Value>) -> Option<String> {
+    match value.as_ref()? {
+        Value::Array(items) => items
+            .iter()
+            .filter_map(|v| v.as_str())
+            .map(|s| s.trim().to_string())
+            .find(|s| !s.is_empty()),
+        other => json_string(&Some(other.clone())),
+    }
+}
+
+/// Clé vidéo YouTube à partir d'une clé nue (`dQw4w9WgXcQ`) ou d'une URL
+/// (`https://www.youtube.com/watch?v=…`, `https://youtu.be/…`, `…/embed/…`).
+/// Le frontend reconstruit l'URL à partir de la clé seule.
+fn youtube_key(raw: &str) -> Option<String> {
+    let raw = raw.trim();
+    if raw.is_empty() {
+        return None;
+    }
+    if !raw.contains('/') && !raw.contains('?') {
+        return Some(raw.to_string());
+    }
+    let url = reqwest::Url::parse(raw)
+        .or_else(|_| reqwest::Url::parse(&format!("https://{raw}")))
+        .ok()?;
+    if let Some((_, v)) = url.query_pairs().find(|(k, _)| k == "v") {
+        return Some(v.to_string()).filter(|v| !v.is_empty());
+    }
+    url.path_segments()?
+        .filter(|s| !s.is_empty())
+        .last()
+        .map(|s| s.to_string())
+}
+
 fn json_f64(value: &Option<Value>) -> Option<f64> {
     value.as_ref().and_then(|v| {
         v.as_f64()
@@ -585,8 +809,8 @@ fn xtream_info_to_metadata(
         })
         .unwrap_or_default();
     let release_date = info.get("releaseDate").cloned().or_else(|| info.get("release_date").cloned());
-    let backdrop_url = json_string(&backdrop_path).or_else(|| {
-        json_string(&info.get("backdrop_path").cloned())
+    let backdrop_url = json_first_string(&backdrop_path).or_else(|| {
+        json_first_string(&info.get("backdrop_path").cloned())
             .map(|p| {
                 if p.starts_with("http") {
                     p
@@ -595,6 +819,11 @@ fn xtream_info_to_metadata(
                 }
             })
     });
+    // API Xtream standard : `youtube_trailer` est dans `info`. Certains panels le
+    // mettent à la racine de la réponse : on le garde comme repli.
+    let trailer_key = json_string(&info.get("youtube_trailer").cloned())
+        .or(youtube_trailer)
+        .and_then(|t| youtube_key(&t));
     Some(StoredMovieMetadata {
         channel_id: channel.id?,
         source: "xtream".to_string(),
@@ -616,10 +845,8 @@ fn xtream_info_to_metadata(
             .filter(|s| !s.trim().is_empty())
             .or_else(|| json_string(&info.get("movie_image").cloned()).or_else(|| json_string(&info.get("cover").cloned()))),
         backdrop_url,
-        trailer_key: youtube_trailer.clone().filter(|s| !s.trim().is_empty()),
-        trailer_site: youtube_trailer
-            .filter(|s| !s.trim().is_empty())
-            .map(|_| "YouTube".to_string()),
+        trailer_site: trailer_key.as_ref().map(|_| "YouTube".to_string()),
+        trailer_key,
         fetched_at: Some(chrono::Utc::now().timestamp()),
     })
 }
@@ -628,30 +855,41 @@ async fn fetch_xtream_vod_info(
     source: &Source,
     channel: &Channel,
 ) -> Result<Option<StoredMovieMetadata>> {
-    let _stream_id = channel.stream_id.context("no stream id")?;
-    let mut url = build_xtream_url(&mut source.clone())?;
+    let stream_id = channel.stream_id.context("no stream id")?;
+    let mut base_url = build_xtream_url(&mut source.clone())?;
+    base_url
+        .query_pairs_mut()
+        .append_pair("action", "get_vod_info");
     let user_agent = crate::utils::get_user_agent_from_source(source)?;
     let client = Client::builder()
         .user_agent(user_agent)
         .timeout(Duration::from_secs(HTTP_TIMEOUT_SECONDS))
         .build()?;
-    url.query_pairs_mut()
-        .append_pair("action", "get_vod_info");
-    let fetch = |url: reqwest::Url, client: Client| async move {
-        client
-            .get(url)
-            .send()
-            .await?
-            .json::<XtreamVodInfo>()
-            .await
-            .context("bad vod info payload")
+    let fetch = |url: reqwest::Url| {
+        let client = client.clone();
+        async move {
+            client
+                .get(url)
+                .send()
+                .await?
+                .json::<XtreamVodInfo>()
+                .await
+                .context("bad vod info payload")
+        }
     };
-    let mut info = fetch(url.clone(), client.clone()).await?;
-    if info.info.is_none() {
-        // Some panels expect the stream URL instead of the stream id.
+
+    // Requête standard : `vod_id` = stream_id.
+    let mut url = base_url.clone();
+    url.query_pairs_mut()
+        .append_pair("vod_id", &stream_id.to_string());
+    let mut info = fetch(url).await?;
+    // Sans fiche, les panels renvoient `"info": []` (ou rien). Certains attendent
+    // l'URL du flux au lieu de l'id : on retente avec `vod_link`.
+    if !has_info_object(&info) {
         if let Some(stream_url) = channel.url.as_deref() {
+            let mut url = base_url;
             url.query_pairs_mut().append_pair("vod_link", stream_url);
-            info = fetch(url, client).await?;
+            info = fetch(url).await?;
         }
     }
     let XtreamVodInfo {
@@ -660,14 +898,17 @@ async fn fetch_xtream_vod_info(
         backdrop_path,
         youtube_trailer,
     } = info;
-    let info = match info_value {
-        Some(value @ Value::Object(_)) => value,
-        Some(other) => other,
-        None => return Ok(None),
+    let Some(info @ Value::Object(_)) = info_value else {
+        return Ok(None);
     };
     Ok(xtream_info_to_metadata(
         &info, channel, movie_image, backdrop_path, youtube_trailer,
     ))
+}
+
+/// Vrai si la réponse contient un objet `info` non vide.
+fn has_info_object(info: &XtreamVodInfo) -> bool {
+    matches!(&info.info, Some(Value::Object(map)) if !map.is_empty())
 }
 
 // ---------------------------------------------------------------------------
@@ -735,7 +976,10 @@ pub async fn get_movie_metadata(
                 .map(|ts| chrono::Utc::now().timestamp() - ts < CACHE_TTL_SECONDS)
                 .unwrap_or(false);
             if fresh {
-                return Ok(stored_to_movie_metadata(&stored, &channel));
+                // Le cache peut venir d'une autre version du même film.
+                let mut metadata = stored_to_movie_metadata(&stored, &channel);
+                metadata.channel_id = channel_id;
+                return Ok(metadata);
             }
         }
     }
@@ -762,16 +1006,22 @@ pub async fn get_movie_metadata(
 
     // 3. TMDB tier.
     let cleaned = clean_movie_name(&channel.name);
+    eprintln!(
+        "[metadata] channel {channel_id}: {:?} -> query {:?}, year {:?}",
+        channel.name, cleaned.title, cleaned.year
+    );
     let api_key = settings::get_settings()
         .ok()
         .and_then(|s| s.tmdb_api_key)
         .filter(|k| !k.trim().is_empty());
     if let Some(api_key) = api_key {
+        let poster = tmdb_poster_path(channel.image.as_deref());
         match tmdb_search_movie(
             &client,
             &api_key,
             &cleaned.title,
             cleaned.year,
+            poster.as_deref(),
             &tmdb_language,
         )
         .await
@@ -825,6 +1075,101 @@ pub async fn get_movie_metadata(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn strips_category_prefixes() {
+        assert_eq!(clean_movie_name("AR| Hunger").title, "Hunger");
+        assert_eq!(clean_movie_name("AR | Hunger").title, "Hunger");
+        assert_eq!(clean_movie_name("4K-AR| Dune (2021)").title, "Dune");
+        assert_eq!(clean_movie_name("FR - Le Dîner de cons").title, "Le Dîner de cons");
+        assert_eq!(clean_movie_name("EN: Heat").title, "Heat");
+        assert_eq!(
+            clean_movie_name("The Hunger Games: Mockingjay - Part 1  [MULTI-SUB]").title,
+            "The Hunger Games Mockingjay - Part 1"
+        );
+        // Pas de code connu avant le tiret : c'est un vrai titre.
+        assert_eq!(clean_movie_name("Mission - Impossible").title, "Mission - Impossible");
+        assert_eq!(
+            clean_movie_name("Il était une fois en Amérique").title,
+            "Il était une fois en Amérique"
+        );
+    }
+
+    #[test]
+    fn keeps_title_that_is_a_tag() {
+        let cleaned = clean_movie_name("IT (2017)");
+        assert_eq!(cleaned.title, "IT");
+        assert_eq!(cleaned.year, Some(2017));
+    }
+
+    fn result(id: i64, title: &str, original: &str, date: &str, popularity: f64) -> TmdbSearchResult {
+        TmdbSearchResult {
+            id: Some(id),
+            title: Some(title.to_string()),
+            original_title: Some(original.to_string()),
+            release_date: Some(date.to_string()),
+            popularity: Some(popularity),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn rejects_unrelated_single_result() {
+        // Seul résultat TMDB pour « AR Hunger » (avant nettoyage du préfixe).
+        let results = vec![result(101299, "Hunger Games : L'Embrasement", "The Hunger Games: Catching Fire", "2013-11-15", 45.0)];
+        assert_eq!(pick_candidate("AR Hunger", None, None, results, "test"), None);
+    }
+
+    #[test]
+    fn hunger_prefers_exact_titles_over_franchise() {
+        // Résultats réels de « Hunger » en fr (extrait).
+        let results = vec![
+            result(1300968, "Hunger Games : Lever de soleil sur la moisson", "The Hunger Games: Sunrise on the Reaping", "2026-11-18", 237.7),
+            result(70160, "Hunger Games", "The Hunger Games", "2012-03-12", 33.0),
+            result(101299, "Hunger Games : L'Embrasement", "The Hunger Games: Catching Fire", "2013-11-15", 45.0),
+            result(10360, "Hunger", "Hunger", "2008-05-15", 2.4),
+            result(1071806, "Hunger", "คนหิว เกมกระหาย", "2023-04-04", 3.1),
+        ];
+        let picked = pick_candidate("Hunger", None, None, results, "test");
+        assert!(matches!(picked, Some(10360) | Some(1071806)), "picked {picked:?}");
+    }
+
+    #[test]
+    fn poster_identifies_the_right_homonym() {
+        let mut thai = result(1071806, "Hunger", "คนหิว เกมกระหาย", "2023-04-04", 3.1);
+        thai.poster_path = Some("/thai.jpg".to_string());
+        let mut uk = result(10360, "Hunger", "Hunger", "2008-05-15", 2.4);
+        uk.poster_path = Some("/uk.jpg".to_string());
+        let poster = tmdb_poster_path(Some("https://image.tmdb.org/t/p/w500/uk.jpg"));
+        assert_eq!(poster.as_deref(), Some("/uk.jpg"));
+        assert_eq!(
+            pick_candidate("Hunger", None, poster.as_deref(), vec![thai, uk], "test"),
+            Some(10360)
+        );
+    }
+
+    #[test]
+    fn poster_match_overrides_title_threshold() {
+        // Titre localisé sans rapport (« Il reste encore demain » vs requête anglaise).
+        let mut film = result(1, "Il reste encore demain", "C'è ancora domani", "2023-10-26", 20.0);
+        film.poster_path = Some("/p.jpg".to_string());
+        assert_eq!(
+            pick_candidate("There's Still Tomorrow", None, Some("/p.jpg"), vec![film], "test"),
+            Some(1)
+        );
+    }
+
+    #[test]
+    fn labels_variants() {
+        assert_eq!(variant_label("FR| Jumanji"), "FR");
+        assert_eq!(variant_label("4K-AR| Dune"), "4K · AR");
+        assert_eq!(variant_label("Jumanji 4K [MULTI-SUB]"), "4K · MULTI-SUB");
+        assert_eq!(variant_label("EN| Zootopia 2 [4K]"), "EN · 4K");
+        assert_eq!(variant_label("FR| Keys to the Heart [VOSTFR]"), "FR · VOSTFR");
+        assert_eq!(variant_label("Arma letale 4"), "Original");
+        // « vo »/« sub » en minuscules dans un titre ne sont pas des tags.
+        assert_eq!(variant_label("Voyage au bout de l'enfer"), "Original");
+    }
 
     #[test]
     fn strips_language_tag() {
@@ -963,6 +1308,68 @@ mod tests {
     }
 
     #[test]
+    fn extracts_youtube_keys() {
+        assert_eq!(youtube_key("dQw4w9WgXcQ").as_deref(), Some("dQw4w9WgXcQ"));
+        assert_eq!(
+            youtube_key("https://www.youtube.com/watch?v=dQw4w9WgXcQ&t=1").as_deref(),
+            Some("dQw4w9WgXcQ")
+        );
+        assert_eq!(youtube_key("https://youtu.be/dQw4w9WgXcQ").as_deref(), Some("dQw4w9WgXcQ"));
+        assert_eq!(
+            youtube_key("www.youtube.com/embed/dQw4w9WgXcQ").as_deref(),
+            Some("dQw4w9WgXcQ")
+        );
+        assert_eq!(youtube_key("  "), None);
+    }
+
+    #[test]
+    fn empty_info_array_is_not_an_info_object() {
+        let empty: XtreamVodInfo = serde_json::from_str(r#"{"info": [], "movie_data": []}"#).unwrap();
+        assert!(!has_info_object(&empty));
+        let full: XtreamVodInfo =
+            serde_json::from_str(r#"{"info": {"plot": "x"}, "movie_data": {}}"#).unwrap();
+        assert!(has_info_object(&full));
+    }
+
+    #[test]
+    fn reads_trailer_and_backdrop_inside_info() {
+        let channel = test_channel();
+        let info = serde_json::json!({
+            "name": "Some Movie",
+            "plot": "A plot.",
+            "youtube_trailer": "https://www.youtube.com/watch?v=abc123",
+            "backdrop_path": ["https://img.example/backdrop.jpg"]
+        });
+        let meta = xtream_info_to_metadata(&info, &channel, None, None, None).unwrap();
+        assert_eq!(meta.trailer_key.as_deref(), Some("abc123"));
+        assert_eq!(meta.trailer_site.as_deref(), Some("YouTube"));
+        assert_eq!(meta.backdrop_url.as_deref(), Some("https://img.example/backdrop.jpg"));
+    }
+
+    fn test_channel() -> Channel {
+        Channel {
+            id: Some(1),
+            name: "Some Movie".to_string(),
+            url: None,
+            group: None,
+            image: None,
+            media_type: media_type::MOVIE,
+            source_id: None,
+            series_id: None,
+            group_id: None,
+            favorite: false,
+            stream_id: Some(42),
+            tv_archive: None,
+            season_id: None,
+            episode_num: None,
+            hidden: Some(false),
+            variant_group: None,
+            variant_count: None,
+            variant_label: None,
+        }
+    }
+
+    #[test]
     fn xtream_metadata_requires_plot() {
         let info = serde_json::json!({"name": "Some Movie"});
         let channel = Channel {
@@ -981,6 +1388,9 @@ mod tests {
             season_id: None,
             episode_num: None,
             hidden: Some(false),
+            variant_group: None,
+            variant_count: None,
+            variant_label: None,
         };
         assert!(xtream_info_to_metadata(&info, &channel, None, None, None).is_none());
         let info = serde_json::json!({"name": "Some Movie", "plot": "A plot."});

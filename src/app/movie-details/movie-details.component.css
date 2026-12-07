@@ -193,6 +193,47 @@
   color: var(--text-muted);
 }
 
+/* Versions (langues/qualités) */
+.version-chips {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem;
+  margin-bottom: 1.25rem;
+}
+
+.version-chips-label {
+  color: var(--text-muted);
+  font-size: 0.8rem;
+  margin-right: 0.25rem;
+}
+
+.version-chip {
+  padding: 0.2rem 0.75rem;
+  border: 1px solid var(--border-strong, #4a4a4a);
+  border-radius: var(--radius-pill, 999px);
+  background: transparent;
+  color: var(--text);
+  font-size: 0.8rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.version-chip:hover:not(:disabled) {
+  border-color: var(--accent);
+}
+
+.version-chip.selected {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #fff;
+}
+
+.version-chip:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
 /* Actions */
 .movie-actions {
   display: flex;
@@ -226,6 +267,44 @@
 .action-button:hover {
   color: var(--text);
   background: var(--surface-hover, #2f2f2f);
+}
+
+/* Bouton Resume : l'indication « from HH:MM:SS » reste discrète. */
+.resume-hint {
+  color: var(--text-muted);
+  font-size: 0.9rem;
+  margin-left: 0.25rem;
+}
+
+/* Barre de progression (phase 4) */
+.watch-progress {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  margin-top: 1.25rem;
+  max-width: 420px;
+}
+
+.progress-track {
+  flex: 1 1 auto;
+  height: 6px;
+  border-radius: var(--radius-pill, 999px);
+  background: rgba(255, 255, 255, 0.18);
+  overflow: hidden;
+}
+
+.progress-fill {
+  height: 100%;
+  border-radius: inherit;
+  background: var(--accent);
+  transition: width 0.3s ease;
+}
+
+.progress-label {
+  color: var(--text-muted);
+  font-size: 0.8rem;
+  min-width: 3ch;
+  text-align: right;
 }
 
 .action-icon {

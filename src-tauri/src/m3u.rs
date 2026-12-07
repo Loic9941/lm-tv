@@ -109,7 +109,9 @@ pub fn read_m3u8(mut source: Source, wipe: bool) -> Result<()> {
     try_commit_channel(&mut processing, &tx);
     if wipe {
         sql::restore_preserve(&tx, source.id.context("no source id")?, channel_preserve)?;
+        sql::restore_movie_data(&tx, source.id.context("no source id")?)?;
     }
+    sql::compute_variant_groups(&tx, source.id.context("no source id")?)?;
     sql::analyze(&tx)?;
     tx.commit()?;
     Ok(())
@@ -286,6 +288,9 @@ fn get_channel_from_lines(
         season_id: None,
         episode_num: None,
         hidden: Some(false),
+        variant_group: None,
+        variant_count: None,
+        variant_label: None,
     };
     Ok(channel)
 }

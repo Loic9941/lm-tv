@@ -3,6 +3,10 @@
 > Document factuel : décrit l'état actuel du code (HEAD `1bfa78a`, date : 2026-12-06).
 > Aucune proposition, option ou recommandation — les améliorations seront proposées et
 > mises en place par d'autres agents.
+>
+> **Document historique** : il décrit le code *avant* la fonctionnalité métadonnées. Pour
+> l'état actuel, voir [`architecture.md`](architecture.md) et
+> [`movie-details/README.md`](movie-details/README.md).
 
 ## 1. Données persistées
 

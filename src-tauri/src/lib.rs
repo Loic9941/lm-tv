@@ -8,7 +8,7 @@ use tauri::{AppHandle, Manager, State};
 use tokio::sync::Mutex;
 use types::{
     AppState, Channel, CustomChannel, CustomChannelExtraData, EPG, EPGNotify, Filters, Group,
-    IdName, MovieMetadata, NetworkInfo, Settings, Source,
+    IdName, MovieMetadata, NetworkInfo, Settings, Source, WatchProgress,
 };
 #[cfg(any(target_os = "macos", target_os = "windows"))]
 use {
@@ -118,7 +118,10 @@ pub fn run() {
             remove_from_history,
             get_all_expiries,
             get_channel_by_id,
-            get_movie_metadata
+            get_movie_metadata,
+            get_watch_progress,
+            play_trailer,
+            get_movie_variants
         ])
         .setup(|app| {
             app.manage(Mutex::new(AppState {
@@ -220,9 +223,11 @@ async fn play(
     channel: Channel,
     record: bool,
     record_path: Option<String>,
+    start_from_sec: Option<f64>,
     state: State<'_, Mutex<AppState>>,
+    app: AppHandle,
 ) -> Result<(), String> {
-    mpv::play(channel, record, record_path, state)
+    mpv::play(channel, record, record_path, start_from_sec, state, app)
         .await
         .map_err(map_err_frontend)
 }
@@ -238,12 +243,14 @@ fn update_settings(settings: Settings) -> Result<(), String> {
 }
 
 #[tauri::command(async)]
-fn search(filters: Filters) -> Result<Vec<Channel>, String> {
+fn search(mut filters: Filters) -> Result<Vec<Channel>, String> {
+    settings::apply_media_type_settings(&mut filters).map_err(map_err_frontend)?;
     sql::search(filters).map_err(map_err_frontend)
 }
 
 #[tauri::command(async)]
-fn bulk_update(filters: Filters, action: u8) -> Result<(), String> {
+fn bulk_update(mut filters: Filters, action: u8) -> Result<(), String> {
+    settings::apply_media_type_settings(&mut filters).map_err(map_err_frontend)?;
     sql::bulk_update(filters, action).map_err(map_err_frontend)
 }
 
@@ -516,8 +523,12 @@ async fn stop_restream(state: State<'_, Mutex<AppState>>) -> Result<(), String> 
 }
 
 #[tauri::command]
-async fn watch_self(port: u16, state: State<'_, Mutex<AppState>>) -> Result<(), String> {
-    restream::watch_self(port, state)
+async fn watch_self(
+    port: u16,
+    state: State<'_, Mutex<AppState>>,
+    app: AppHandle,
+) -> Result<(), String> {
+    restream::watch_self(port, state, app)
         .await
         .map_err(map_err_frontend)
 }
@@ -578,6 +589,13 @@ fn get_channel_by_id(id: i64) -> Result<Channel, String> {
     sql::get_channel_by_id(id).map_err(map_err_frontend)
 }
 
+/// Progression de lecture d'un film (phase 4) : position/duration en secondes,
+/// upsertée toutes les ~5 s pendant la playback via le socket IPC de mpv.
+#[tauri::command(async)]
+fn get_watch_progress(channel_id: i64) -> Result<Option<WatchProgress>, String> {
+    sql::get_watch_progress(channel_id).map_err(map_err_frontend)
+}
+
 #[tauri::command]
 async fn get_movie_metadata(
     channel_id: i64,
@@ -587,4 +605,17 @@ async fn get_movie_metadata(
     metadata::get_movie_metadata(channel_id, refresh, language)
         .await
         .map_err(map_err_frontend)
+}
+
+/// Bande-annonce YouTube d'un film (phase 5) : jouée par mpv via yt-dlp, sans
+/// historique ni reprise de lecture.
+#[tauri::command]
+async fn play_trailer(url: String, title: String, app: AppHandle) -> Result<(), String> {
+    mpv::play_trailer(url, title, app).await.map_err(map_err_frontend)
+}
+
+/// Le film et toutes ses versions (langues/qualités), avec leur libellé.
+#[tauri::command(async)]
+fn get_movie_variants(channel_id: i64) -> Result<Vec<Channel>, String> {
+    sql::get_variants(channel_id).map_err(map_err_frontend)
 }

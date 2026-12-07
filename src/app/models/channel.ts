@@ -16,4 +16,10 @@ export class Channel {
   series_id?: number;
   season_id?: number;
   episode_num?: number;
+  /** Versions d'un même film : id du premier canal du groupe (backend). */
+  variant_group?: number;
+  /** Nombre de versions visibles du film (renseigné par `search`). */
+  variant_count?: number;
+  /** Libellé de la version : « FR », « EN · 4K », « MULTI-SUB », « Original ». */
+  variant_label?: string;
 }

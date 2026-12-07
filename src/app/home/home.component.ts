@@ -108,6 +108,11 @@ export class HomeComponent implements AfterViewInit, OnDestroy {
   chkLiveStream = true;
   chkMovie = true;
   chkSerie = true;
+  /** Réglages généraux « Show livestreams » / « Show movies » (page Settings).
+   *  Type désactivé : puce masquée, raccourci inactif. Le backend le retire aussi
+   *  de chaque recherche. */
+  liveStreamsEnabled = true;
+  moviesEnabled = true;
   reachedMax = false;
   readonly PAGE_SIZE = 36;
   channelsVisible = true;
@@ -115,6 +120,8 @@ export class HomeComponent implements AfterViewInit, OnDestroy {
   loading = false;
   nodeStack: Stack = new Stack();
   showScrollTop = false;
+  /** Query à restaurer dans le champ de recherche (retour page de détail film). */
+  private restoreSearch?: string;
   // Fond opaque de la topbar sticky dès que le contenu passe dessous (phase 3)
   scrolled = false;
 
@@ -179,10 +186,16 @@ export class HomeComponent implements AfterViewInit, OnDestroy {
             sessionStorage.setItem("epgCheckedOnStart", "true");
             invoke("on_start_check_epg");
           }
+          this.liveStreamsEnabled = settings.enable_livestreams ?? true;
+          this.moviesEnabled = settings.enable_movies ?? true;
+          this.chkLiveStream = this.liveStreamsEnabled;
+          this.chkMovie = this.moviesEnabled;
           this.filters = {
             source_ids: Array.from(this.memory.Sources.keys()),
             view_type: settings.default_view ?? ViewMode.All,
-            media_types: [MediaType.livestream, MediaType.movie, MediaType.serie],
+            media_types: [MediaType.livestream, MediaType.movie, MediaType.serie].filter((t) =>
+              this.isMediaTypeEnabled(t),
+            ),
             page: 1,
             use_keywords: false,
             sort: SortType.provider,
@@ -192,6 +205,24 @@ export class HomeComponent implements AfterViewInit, OnDestroy {
             this.filters.sort = settings.default_sort;
           }
           this.chkSerie = this.anyXtream();
+          // Retour depuis la page de détail d'un film : restaurer le contexte
+          // de recherche préfiltré (query, médias, vue, tri) d'avant l'ouverture.
+          const context = this.memory.MovieContext;
+          if (context) {
+            this.memory.MovieContext = undefined;
+            this.filters = {
+              ...this.filters,
+              ...context,
+              media_types: context.media_types.filter((t) => this.isMediaTypeEnabled(t)),
+              page: 1,
+            };
+            this.memory.currentFilters = this.filters;
+            this.chkMovie = this.filters.media_types.includes(MediaType.movie);
+            this.chkSerie = this.filters.media_types.includes(MediaType.serie);
+            this.chkLiveStream = this.filters.media_types.includes(MediaType.livestream);
+            this.restoreSearch = this.filters.query;
+          }
+          this.ensureSingleTypeSelected();
           if (settings.refresh_on_start === true && !sessionStorage.getItem("refreshedOnStart")) {
             sessionStorage.setItem("refreshedOnStart", "true");
             this.refreshOnStart().then((_) => _);
@@ -199,6 +230,12 @@ export class HomeComponent implements AfterViewInit, OnDestroy {
           this.load().then(() => {
             // Onglet Accueil par défaut : charger aussi les rangées du browse
             this.refreshBrowseIfActive();
+            // Remplir le champ de recherche après le premier rendu
+            if (this.restoreSearch && this.search?.nativeElement) {
+              this.search.nativeElement.value = this.restoreSearch;
+              this.prevSearchValue = this.restoreSearch;
+              this.restoreSearch = undefined;
+            }
           });
         }
       })
@@ -300,6 +337,9 @@ export class HomeComponent implements AfterViewInit, OnDestroy {
     } else {
       this.filters!.page = 1;
     }
+    // Partager les filtres courants avec les tuiles (contexte de retour
+    // depuis la page de détail d'un film).
+    this.memory.currentFilters = this.filters;
     try {
       let channels: Channel[] = await invoke("search", { filters: this.filters });
       if (!more) {
@@ -419,6 +459,7 @@ export class HomeComponent implements AfterViewInit, OnDestroy {
         preventDefault: true,
         allowIn: [AllowIn.Input],
         command: async (_) => {
+          if (!this.canToggleMediaType(MediaType.livestream)) return;
           this.chkLiveStream = !this.chkLiveStream;
           this.updateMediaTypes(MediaType.livestream);
         },
@@ -430,6 +471,7 @@ export class HomeComponent implements AfterViewInit, OnDestroy {
         preventDefault: true,
         allowIn: [AllowIn.Input],
         command: async (_) => {
+          if (!this.canToggleMediaType(MediaType.movie)) return;
           this.chkMovie = !this.chkMovie;
           this.updateMediaTypes(MediaType.movie);
         },
@@ -441,6 +483,7 @@ export class HomeComponent implements AfterViewInit, OnDestroy {
         preventDefault: true,
         allowIn: [AllowIn.Input],
         command: async (_) => {
+          if (!this.canToggleMediaType(MediaType.serie)) return;
           this.chkSerie = !this.chkSerie;
           this.updateMediaTypes(MediaType.serie);
         },
@@ -619,7 +662,7 @@ export class HomeComponent implements AfterViewInit, OnDestroy {
         tmpFocus += 1;
         break;
     }
-    let goOverSize = this.shortFiltersMode() ? 1 : 2;
+    let goOverSize = this.visibleFilterTypes().length - 1;
     tmpFocus += this.focus;
     if (tmpFocus < 0) {
       this.changeFocusArea(false);
@@ -643,8 +686,54 @@ export class HomeComponent implements AfterViewInit, OnDestroy {
     }
   }
 
-  shortFiltersMode() {
-    return this.filters?.source_ids.findIndex((x) => this.memory.XtreamSourceIds.has(x)) == -1;
+  isMediaTypeEnabled(mediaType: MediaType): boolean {
+    if (mediaType == MediaType.livestream) return this.liveStreamsEnabled;
+    if (mediaType == MediaType.movie) return this.moviesEnabled;
+    return true;
+  }
+
+  /**
+   * Puces de filtre affichées, dans l'ordre. Leurs IDs de focus `filter-N` sont
+   * contigus (voir `filterId`) pour que la navigation clavier reste valide quand
+   * un type est désactivé dans les réglages.
+   */
+  visibleFilterTypes(): MediaType[] {
+    const types: MediaType[] = [];
+    if (this.liveStreamsEnabled) types.push(MediaType.livestream);
+    if (this.moviesEnabled) types.push(MediaType.movie);
+    if (this.anyXtream()) types.push(MediaType.serie);
+    return types;
+  }
+
+  /**
+   * La barre de filtres n'a de sens qu'avec au moins deux types : avec un seul
+   * type disponible (réglages + sources), elle est retirée entièrement.
+   */
+  filterBarVisible(): boolean {
+    return this.visibleFilterTypes().length > 1;
+  }
+
+  /** Raccourcis Ctrl+Q/W/E : uniquement pour une puce réellement affichée. */
+  canToggleMediaType(mediaType: MediaType): boolean {
+    return this.filterBarVisible() && this.visibleFilterTypes().includes(mediaType);
+  }
+
+  /**
+   * Barre retirée = plus aucun moyen de recocher le type restant. On le force
+   * donc dans les filtres, même si un contexte restauré l'avait décoché.
+   */
+  private ensureSingleTypeSelected() {
+    const types = this.visibleFilterTypes();
+    if (types.length != 1 || !this.filters) return;
+    const only = types[0];
+    if (!this.filters.media_types.includes(only)) this.filters.media_types.push(only);
+    if (only == MediaType.livestream) this.chkLiveStream = true;
+    if (only == MediaType.movie) this.chkMovie = true;
+    if (only == MediaType.serie) this.chkSerie = true;
+  }
+
+  filterId(mediaType: MediaType): string {
+    return `filter-${this.visibleFilterTypes().indexOf(mediaType)}`;
   }
 
   anyXtream() {
@@ -799,7 +888,7 @@ export class HomeComponent implements AfterViewInit, OnDestroy {
     // Sauter la zone Filters si elle est masquée (série en cours, ou mode browse)
     if (
       this.focusArea == FocusArea.Filters &&
-      (!this.filtersVisible() || this.isBrowseMode())
+      (!this.filtersVisible() || this.isBrowseMode() || !this.filterBarVisible())
     )
       this.focusArea += increment;
     if (this.focusArea < 0) this.focusArea = 0;
@@ -810,9 +899,7 @@ export class HomeComponent implements AfterViewInit, OnDestroy {
     this.focus = down
       ? 0
       : this.focusArea == FocusArea.Filters
-        ? this.shortFiltersMode()
-          ? 1
-          : 2
+        ? this.visibleFilterTypes().length - 1
         : 4;
     // Entrée dans la zone tuiles par le haut : repartir du début des rangées
     if (down && this.focusArea == FocusArea.Tiles) this.browseFocus = { row: 0, col: 0 };

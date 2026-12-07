@@ -19,6 +19,8 @@ pub const ENABLE_HWDEC: &str = "enableHWDEC";
 pub const ALWAYS_ASK_SAVE: &str = "alwaysAskSave";
 pub const ENABLE_GPU: &str = "enableGPU";
 pub const TMDB_API_KEY: &str = "tmdbApiKey";
+pub const ENABLE_LIVESTREAMS: &str = "enableLivestreams";
+pub const ENABLE_MOVIES: &str = "enableMovies";
 
 pub fn get_settings() -> Result<Settings> {
     let map = sql::get_settings()?;
@@ -41,6 +43,8 @@ pub fn get_settings() -> Result<Settings> {
         always_ask_save: map.get(ALWAYS_ASK_SAVE).and_then(|s| s.parse().ok()),
         enable_gpu: map.get(ENABLE_GPU).and_then(|s| s.parse().ok()),
         tmdb_api_key: map.get(TMDB_API_KEY).map(|s| s.to_string()),
+        enable_livestreams: map.get(ENABLE_LIVESTREAMS).and_then(|s| s.parse().ok()),
+        enable_movies: map.get(ENABLE_MOVIES).and_then(|s| s.parse().ok()),
     };
     Ok(settings)
 }
@@ -95,7 +99,39 @@ pub fn update_settings(settings: Settings) -> Result<()> {
     if let Some(tmdb_api_key) = settings.tmdb_api_key {
         map.insert(TMDB_API_KEY.to_string(), Some(tmdb_api_key));
     }
+    if let Some(enabled) = settings.enable_livestreams {
+        map.insert(ENABLE_LIVESTREAMS.to_string(), Some(enabled.to_string()));
+    }
+    if let Some(enabled) = settings.enable_movies {
+        map.insert(ENABLE_MOVIES.to_string(), Some(enabled.to_string()));
+    }
     sql::update_settings(map)?;
+    Ok(())
+}
+
+/// Types de média désactivés par les réglages généraux « Show livestreams » /
+/// « Show movies ».
+pub fn disabled_media_types(settings: &Settings) -> Vec<u8> {
+    let mut disabled = Vec::new();
+    if settings.enable_livestreams == Some(false) {
+        disabled.push(crate::media_type::LIVESTREAM);
+    }
+    if settings.enable_movies == Some(false) {
+        disabled.push(crate::media_type::MOVIE);
+    }
+    disabled
+}
+
+/// Retire des filtres les types de média désactivés. Appliqué côté backend à
+/// chaque `search` / `bulk_update` : grille, catégories, rangées du browse et
+/// actions groupées respectent le réglage, quel que soit l'état du frontend.
+/// Les épisodes d'une série (`series_id`) ne sont pas concernés : `sql::search`
+/// force leur type.
+pub fn apply_media_type_settings(filters: &mut crate::types::Filters) -> Result<()> {
+    let disabled = disabled_media_types(&get_settings()?);
+    if let Some(media_types) = filters.media_types.as_mut() {
+        media_types.retain(|t| !disabled.contains(t));
+    }
     Ok(())
 }
 
@@ -108,4 +144,49 @@ pub fn get_default_record_path() -> Result<String> {
     path.push("open-tv");
     std::fs::create_dir_all(&path)?;
     Ok(path.to_string_lossy().to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::media_type;
+
+    fn settings(live: Option<bool>, movies: Option<bool>) -> Settings {
+        Settings {
+            recording_path: None,
+            mpv_params: None,
+            use_stream_caching: None,
+            default_view: None,
+            volume: None,
+            refresh_on_start: None,
+            restream_port: None,
+            enable_tray_icon: None,
+            zoom: None,
+            default_sort: None,
+            enable_hwdec: None,
+            always_ask_save: None,
+            enable_gpu: None,
+            tmdb_api_key: None,
+            enable_livestreams: live,
+            enable_movies: movies,
+        }
+    }
+
+    #[test]
+    fn media_types_enabled_by_default() {
+        assert!(disabled_media_types(&settings(None, None)).is_empty());
+        assert!(disabled_media_types(&settings(Some(true), Some(true))).is_empty());
+    }
+
+    #[test]
+    fn disabled_media_types_follow_settings() {
+        assert_eq!(
+            disabled_media_types(&settings(Some(false), None)),
+            vec![media_type::LIVESTREAM]
+        );
+        assert_eq!(
+            disabled_media_types(&settings(Some(false), Some(false))),
+            vec![media_type::LIVESTREAM, media_type::MOVIE]
+        );
+    }
 }

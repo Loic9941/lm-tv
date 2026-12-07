@@ -33,6 +33,17 @@ pub struct Channel {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub episode_num: Option<i64>,
     pub hidden: Option<bool>,
+    /// Versions d'un même film (même affiche, autres langues/qualités) : id du
+    /// premier canal du groupe. `None` = film sans autre version.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub variant_group: Option<i64>,
+    /// Nombre de versions visibles du groupe (rempli par `search` uniquement).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub variant_count: Option<i64>,
+    /// Libellé de la version (« FR », « EN · 4K », « MULTI-SUB »), rempli pour
+    /// les canaux groupés par `search` et `get_movie_variants`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub variant_label: Option<String>,
 }
 
 #[derive(Clone, PartialEq, Debug, Deserialize, Serialize, Default)]
@@ -94,6 +105,10 @@ pub struct Settings {
     pub always_ask_save: Option<bool>,
     pub enable_gpu: Option<bool>,
     pub tmdb_api_key: Option<String>,
+    /// Réglage général : afficher les livestreams (défaut : oui).
+    pub enable_livestreams: Option<bool>,
+    /// Réglage général : afficher les films/VODs (défaut : oui).
+    pub enable_movies: Option<bool>,
 }
 
 #[derive(Clone, PartialEq, Debug, Deserialize, Serialize)]
@@ -115,6 +130,19 @@ pub struct StoredMovieMetadata {
     pub trailer_key: Option<String>,
     pub trailer_site: Option<String>,
     pub fetched_at: Option<i64>,
+}
+
+/// Progression de lecture d'un film (watch progress phase 4).
+/// Upsertée toutes les ~5 s pendant la lecture via le socket IPC de mpv.
+#[derive(Clone, PartialEq, Debug, Deserialize, Serialize)]
+pub struct WatchProgress {
+    pub channel_id: i64,
+    /// Position de lecture en secondes.
+    pub position_sec: f64,
+    /// Durée totale en secondes.
+    pub duration_sec: f64,
+    /// Horodatage du dernier upsert (epoch secondes).
+    pub updated_at: i64,
 }
 
 #[derive(Clone, PartialEq, Debug, Deserialize, Serialize)]

@@ -148,3 +148,72 @@
 .disabled {
   opacity: 25%;
 }
+/* ==========================================================================
+   Sélecteur de version (films en plusieurs langues/qualités)
+   ========================================================================== */
+
+.variant-pill {
+  position: absolute;
+  top: 6px;
+  left: 6px;
+  z-index: 3;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: calc(100% - 3.5rem);
+  padding: 2px 4px 2px 8px;
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  border-radius: var(--radius-pill, 999px);
+  background: rgba(0, 0, 0, 0.65);
+  backdrop-filter: blur(4px);
+  color: var(--text);
+  font-family: var(--font-body);
+  font-size: 0.72rem;
+  font-weight: 600;
+  line-height: 1.4;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.variant-pill:hover {
+  background: rgba(0, 0, 0, 0.85);
+  border-color: var(--accent);
+}
+
+.variant-pill > span:first-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.variant-count {
+  padding: 0 5px;
+  border-radius: var(--radius-pill, 999px);
+  background: rgba(255, 255, 255, 0.18);
+  font-size: 0.65rem;
+}
+
+.variant-caret {
+  width: 0.9rem;
+  height: 0.9rem;
+  flex: none;
+}
+
+.variant-loading {
+  padding: 8px 16px;
+  color: var(--text-muted);
+}
+
+.variant-item-label {
+  font-weight: 700;
+  margin-right: 0.6rem;
+}
+
+.variant-item-name {
+  color: var(--text-muted);
+  font-size: 0.85em;
+}
+
+.variant-selected .variant-item-label {
+  color: var(--accent);
+}
