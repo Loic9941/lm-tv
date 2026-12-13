@@ -73,7 +73,7 @@
       Remove
     </button>
     <button [hidden]="
-        channel?.media_type == mediaTypeEnum.group || channel?.media_type == mediaTypeEnum.season || viewMode == viewModeEnum.History
+        channel?.media_type == mediaTypeEnum.group || viewMode == viewModeEnum.History
       " mat-menu-item (click)="favorite()">
       <ng-container *ngIf="alreadyExistsInFav">Unfavorite</ng-container>
       <ng-container *ngIf="!alreadyExistsInFav">Favorite</ng-container>
@@ -96,7 +96,7 @@
       Re-stream
     </button>
     <button mat-menu-item
-      [hidden]="channel?.media_type == mediaTypeEnum.group || channel?.media_type == mediaTypeEnum.season"
+      [hidden]="channel?.media_type == mediaTypeEnum.group"
       (click)="copyURL()">Copy URL</button>
     <button [hidden]="!isCustom()" mat-menu-item (click)="delete()">Delete</button>
   </ng-template>

@@ -7,6 +7,7 @@ use crate::types::Channel;
 use crate::types::ChannelPreserve;
 use crate::types::EPG;
 use crate::types::Season;
+use crate::types::SeriesSeason;
 use crate::types::Source;
 use crate::types::XtreamStatus;
 use crate::utils::get_local_time;
@@ -318,6 +319,19 @@ fn get_media_type_string(stream_type: u8) -> Result<String> {
     }
 }
 
+/// Saisons et épisodes d'une série (fiche série), récupérés chez le
+/// fournisseur au premier appel (`get_episodes` ne refait rien ensuite).
+pub async fn get_series_episodes(channel_id: i64) -> Result<Vec<SeriesSeason>> {
+    let channel = sql::get_channel_by_id(channel_id)?;
+    if channel.media_type != media_type::SERIE {
+        anyhow::bail!("Channel {channel_id} is not a series");
+    }
+    let series_id: u64 = channel.url.as_deref().context("no series id")?.parse()?;
+    let source_id = channel.source_id.context("no source id")?;
+    get_episodes(channel).await?;
+    sql::get_series_episodes(series_id, source_id)
+}
+
 pub async fn get_episodes(channel: Channel) -> Result<()> {
     let series_id = channel.url.context("no url")?.parse()?;
     if sql::series_has_episodes(series_id, channel.source_id.context("no source id")?)
@@ -478,7 +492,8 @@ fn xtream_season_to_season(season: XtreamSeason, source_id: i64, series_id: u64)
         season_number,
         series_id,
         source_id,
-        image: season.cover_tmdb.or(season.cover).or(season.overview),
+        // `overview` est un texte : jamais une image.
+        image: season.cover_tmdb.or(season.cover).filter(|s| !s.trim().is_empty()),
         name: format!("Season {season_number}"),
         ..Default::default()
     })

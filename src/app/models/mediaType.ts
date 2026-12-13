@@ -3,7 +3,6 @@ export enum MediaType {
   movie = 1,
   serie = 2,
   group = 3,
-  season = 4,
 }
 
 /** Films et séries s'affichent en affiche 2:3 ; le reste (live, catégories, saisons) en 16:9. */

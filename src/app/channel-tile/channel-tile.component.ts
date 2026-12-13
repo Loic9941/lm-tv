@@ -27,7 +27,7 @@ import { Subscription, take } from "rxjs";
 import { save } from "@tauri-apps/plugin-dialog";
 import { CHANNEL_EXTENSION, GROUP_EXTENSION, RECORD_EXTENSION } from "../models/extensions";
 import { getDateFormatted, getExtension, sanitizeFileName } from "../utils";
-import { NodeType, fromMediaType } from "../models/nodeType";
+import { NodeType } from "../models/nodeType";
 
 import { ViewMode } from "../models/viewMode";
 import { writeText } from "@tauri-apps/plugin-clipboard-manager";
@@ -130,36 +130,17 @@ export class ChannelTileComponent implements OnDestroy, AfterViewInit {
   }
 
   async click(record = false) {
-    // Série : fiche (synopsis…) d'abord ; son bouton « Episodes » ouvre les saisons.
+    // Série : fiche avec ses saisons et épisodes (`/series/:id`).
     if (this.channel?.media_type == MediaType.serie && !record) {
       this.openDetails();
       return;
     }
-    if (
-      this.channel?.media_type == MediaType.serie ||
-      this.channel?.media_type == MediaType.group ||
-      this.channel?.media_type == MediaType.season
-    ) {
-      if (
-        this.channel.media_type == MediaType.serie &&
-        !this.memory.SeriesRefreshed.has(this.channel.id!)
-      ) {
-        this.memory.HideChannels.next(false);
-        try {
-          await invoke("get_episodes", { channel: this.channel });
-          this.memory.SeriesRefreshed.set(this.channel.id!, true);
-        } catch (e) {
-          this.error.handleError(e, "Failed to fetch series");
-        }
-      }
+    // Catégorie : on entre dedans (nœud de l'accueil).
+    if (this.channel?.media_type == MediaType.group) {
       this.memory.SetNode.next({
-        id:
-          this.channel?.media_type == MediaType.serie
-            ? parseInt(this.channel.url!)
-            : this.channel.id!,
+        id: this.channel.id!,
         name: this.displayName,
-        type: fromMediaType(this.channel.media_type),
-        sourceId: this.channel.source_id,
+        type: NodeType.Category,
       });
       return;
     }
@@ -173,7 +154,6 @@ export class ChannelTileComponent implements OnDestroy, AfterViewInit {
   }
 
   onRightClick(event: MouseEvent) {
-    if (this.channel?.media_type == MediaType.season) return;
     this.alreadyExistsInFav = this.channel!.favorite!;
     this.alreadyHidden = this.channel!.hidden!;
     this.downloading = this.isDownloading();

@@ -67,7 +67,7 @@
         <div class="version-chips" *ngIf="variants.length > 1" role="radiogroup" aria-label="Version">
           <span class="version-chips-label">Version</span>
           <button type="button" class="version-chip" *ngFor="let variant of variants"
-            [class.selected]="variant.id == channel?.id" [disabled]="playing" role="radio"
+            [class.selected]="variant.id == channel?.id" [disabled]="playing || playingEpisodeId != null" role="radio"
             [attr.aria-checked]="variant.id == channel?.id" [ngbTooltip]="variant.name ?? ''"
             (click)="selectVariant(variant)">
             {{ variant.variant_label }}
@@ -78,8 +78,8 @@
              Série : « Episodes » remplace Play/Resume/Restart. -->
         <div class="movie-actions">
           <button id="episodesButton" class="btn btn-primary btn-lg play-button" *ngIf="isSeries"
-            (click)="openEpisodes()" [disabled]="openingEpisodes" autofocus>
-            <svg fill="currentColor" viewBox="0 0 24 24" class="action-icon" [class.spinning]="openingEpisodes">
+            (click)="openEpisodes()" autofocus>
+            <svg fill="currentColor" viewBox="0 0 24 24" class="action-icon">
               <title>episodes</title>
               <path d="M3,5H21V7H3V5M3,11H21V13H3V11M3,17H21V19H3V17Z" />
             </svg>
@@ -173,6 +173,58 @@
         <span class="director-label">{{ isSeries ? "Created by" : "Director" }}</span>
         <span class="director-name">{{ metadata?.director }}</span>
       </div>
+    </section>
+
+    <!-- Séries : puces de saison + liste des épisodes. Clic = lecture (les
+         épisodes suivants de la saison sont ajoutés à la playlist mpv). -->
+    <section class="details-section episodes-section" id="episodes" *ngIf="isSeries">
+      <h2 class="section-title">Episodes</h2>
+
+      <div class="episodes-status" *ngIf="episodesLoading && !seasons.length">
+        <svg fill="currentColor" viewBox="0 0 24 24" class="action-icon spinning">
+          <title>loading</title>
+          <path
+            d="M17.65,6.35C16.2,4.9 14.21,4 12,4A8,8 0 0,0 4,12A8,8 0 0,0 12,20C15.73,20 18.84,17.45 19.73,14H17.65C16.83,16.33 14.61,18 12,18A6,6 0 0,1 6,12A6,6 0 0,1 12,6C13.66,6 15.14,6.69 16.22,7.78L13,11H20V4L17.65,6.35Z" />
+        </svg>
+        <span>Loading episodes…</span>
+      </div>
+      <div class="episodes-status" *ngIf="episodesError">
+        <span>{{ episodesError }}</span>
+        <button class="btn btn-outline-secondary btn-sm action-button" (click)="loadEpisodes()">Retry</button>
+      </div>
+      <div class="episodes-status" *ngIf="!episodesLoading && !episodesError && !seasons.length">
+        <span>No episodes available</span>
+      </div>
+
+      <div class="season-chips" role="tablist" aria-label="Seasons" *ngIf="seasons.length > 1">
+        <button type="button" class="version-chip season-chip" *ngFor="let season of seasons; let i = index"
+          [id]="'season-' + i" role="tab" [class.selected]="i == selectedSeason"
+          [attr.aria-selected]="i == selectedSeason" (click)="selectSeason(i)" (keydown)="onSeasonKey($event, i)">
+          {{ season.name }}
+          <span class="season-count">{{ season.episodes.length }}</span>
+        </button>
+      </div>
+
+      <ol class="episode-list" *ngIf="currentSeason">
+        <li *ngFor="let episode of currentSeason.episodes; let i = index">
+          <button type="button" class="episode" [id]="'episode-' + i" [class.playing]="playingEpisodeId == episode.id"
+            [disabled]="playingEpisodeId != null && playingEpisodeId != episode.id" [title]="episode.name ?? ''"
+            (click)="playEpisode(episode)" (keydown)="onEpisodeKey($event, i)">
+            <div class="episode-thumb">
+              <img *ngIf="episodeImage(episode) as image" [src]="image" (error)="onThumbError(episode)" alt=""
+                loading="lazy" />
+              <svg fill="currentColor" viewBox="0 0 24 24" class="episode-play-icon">
+                <title>{{ playingEpisodeId == episode.id ? "stop" : "play" }}</title>
+                <path *ngIf="playingEpisodeId == episode.id" d="M18,18H6V6H18V18Z" />
+                <path *ngIf="playingEpisodeId != episode.id" d="M8,5.14V19.14L19,12.14L8,5.14Z" />
+              </svg>
+            </div>
+            <span class="episode-number">{{ episode.episode_num ?? i + 1 }}</span>
+            <span class="episode-title">{{ episodeTitle(episode) }}</span>
+            <span class="episode-state" *ngIf="playingEpisodeId == episode.id">Playing — click to stop</span>
+          </button>
+        </li>
+      </ol>
     </section>
 
     <section class="details-section" *ngIf="metadata?.cast?.length">

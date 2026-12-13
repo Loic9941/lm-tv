@@ -5,7 +5,7 @@ use crate::log::log;
 use crate::sort_type;
 use crate::types::{
     ChannelPreserve, CustomChannel, CustomChannelExtraData, EPGNotify, ExportedGroup, Group,
-    IdName, Season, StoredMovieMetadata, WatchProgress,
+    IdName, Season, SeriesSeason, StoredMovieMetadata, WatchProgress,
 };
 use crate::{
     media_type, source_type,
@@ -568,17 +568,11 @@ pub fn update_settings(map: HashMap<String, Option<String>>) -> Result<()> {
 }
 
 pub fn search(filters: Filters) -> Result<Vec<Channel>> {
-    if filters.view_type == view_type::CATEGORIES
-        && filters.group_id.is_none()
-        && filters.series_id.is_none()
-    {
+    if filters.view_type == view_type::CATEGORIES && filters.group_id.is_none() {
         return search_group(filters);
     }
     if filters.view_type == view_type::HIDDEN {
         return search_hidden(filters);
-    }
-    if filters.series_id.is_some() && filters.season.is_none() {
-        return search_series(filters);
     }
     let sql = get_conn()?;
     search_channels(&sql, filters)
@@ -620,7 +614,7 @@ fn language_condition(
     let Some(language) = filters.language.as_deref().filter(|l| !l.is_empty()) else {
         return Ok(None);
     };
-    if filters.group_id.is_some() || filters.series_id.is_some() {
+    if filters.group_id.is_some() {
         return Ok(None);
     }
     let ids = group_ids_for_language(sql, &filters.source_ids, language)?;
@@ -739,10 +733,7 @@ fn search_channels(sql: &rusqlite::Connection, filters: Filters) -> Result<Vec<C
     let language_main = language_condition(sql, &filters, "c.group_id")?;
     let language_sibling = language_condition(sql, &filters, "v.group_id")?;
     let offset: u16 = filters.page as u16 * PAGE_SIZE as u16 - PAGE_SIZE as u16;
-    let media_types = match filters.series_id.is_some() {
-        true => vec![1],
-        false => filters.media_types.clone().unwrap(),
-    };
+    let media_types = filters.media_types.clone().unwrap();
     let query = filters.query.unwrap_or("".to_string());
     let keywords: Vec<String> = match filters.use_keywords {
         true => query
@@ -764,22 +755,15 @@ fn search_channels(sql: &rusqlite::Connection, filters: Filters) -> Result<Vec<C
         generate_placeholders(filters.source_ids.len()),
     );
     let mut baked_params = 2;
-    if filters.view_type == view_type::FAVORITES && filters.series_id.is_none() {
+    if filters.view_type == view_type::FAVORITES {
         sql_query += "\nAND favorite = 1";
     }
     if let Some(ref condition) = language_main {
         sql_query += condition;
     }
 
-    if filters.series_id.is_some() {
-        sql_query += &format!("\nAND series_id = ?");
-        baked_params += 1;
-    } else if filters.group_id.is_some() {
+    if filters.group_id.is_some() {
         sql_query += &format!("\nAND group_id = ?");
-        baked_params += 1;
-    }
-    if filters.season.is_some() {
-        sql_query += &format!("\nAND season_id = ?");
         baked_params += 1;
     }
     let order = match filters.sort {
@@ -802,52 +786,47 @@ fn search_channels(sql: &rusqlite::Connection, filters: Filters) -> Result<Vec<C
     //   pour l'historique. `NOT EXISTS` permet à SQLite de s'arrêter à la page
     //   demandée, comme la requête sans regroupement. Un `ROW_NUMBER()` coûtait
     //   environ 1 s sur une recherche large.
-    // Les épisodes de séries (series_id) ne sont pas groupés.
     let is_history = filters.view_type == view_type::HISTORY;
     let language_filtered = language_main.is_some();
     let mut dedupe_keywords = false;
     let mut dedupe_group = false;
-    if filters.series_id.is_none() {
-        let full_listing = query.is_empty()
-            && filters.group_id.is_none()
-            && !language_filtered
-            && filters.view_type != view_type::FAVORITES
-            && !is_history;
-        if full_listing {
-            sql_query += "\nAND (variant_group IS NULL OR variant_group = id)";
-        } else {
-            // Colonnes non qualifiées de `get_keywords_sql` : résolues sur `v`.
-            let mut sibling = format!(
-                "v.variant_group = c.variant_group AND v.hidden = 0 AND v.url IS NOT NULL AND ({})",
-                get_keywords_sql(keywords.len())
-            );
-            dedupe_keywords = true;
-            if filters.view_type == view_type::FAVORITES {
-                sibling += " AND v.favorite = 1";
-            }
-            if filters.group_id.is_some() {
-                sibling += " AND v.group_id = ?";
-                dedupe_group = true;
-            }
-            if let Some(ref condition) = language_sibling {
-                sibling += condition;
-            }
-            if is_history {
-                sibling += &history_finished_condition("v");
-                sibling += " AND v.last_watched IS NOT NULL AND (v.last_watched > c.last_watched \
-                             OR (v.last_watched = c.last_watched AND v.id < c.id))";
-            } else {
-                sibling += " AND v.id < c.id";
-            }
-            sql_query += &format!(
-                "\nAND (c.variant_group IS NULL OR NOT EXISTS (SELECT 1 FROM channels v WHERE {sibling}))"
-            );
+    let full_listing = query.is_empty()
+        && filters.group_id.is_none()
+        && !language_filtered
+        && filters.view_type != view_type::FAVORITES
+        && !is_history;
+    if full_listing {
+        sql_query += "\nAND (variant_group IS NULL OR variant_group = id)";
+    } else {
+        // Colonnes non qualifiées de `get_keywords_sql` : résolues sur `v`.
+        let mut sibling = format!(
+            "v.variant_group = c.variant_group AND v.hidden = 0 AND v.url IS NOT NULL AND ({})",
+            get_keywords_sql(keywords.len())
+        );
+        dedupe_keywords = true;
+        if filters.view_type == view_type::FAVORITES {
+            sibling += " AND v.favorite = 1";
         }
+        if filters.group_id.is_some() {
+            sibling += " AND v.group_id = ?";
+            dedupe_group = true;
+        }
+        if let Some(ref condition) = language_sibling {
+            sibling += condition;
+        }
+        if is_history {
+            sibling += &history_finished_condition("v");
+            sibling += " AND v.last_watched IS NOT NULL AND (v.last_watched > c.last_watched \
+                         OR (v.last_watched = c.last_watched AND v.id < c.id))";
+        } else {
+            sibling += " AND v.id < c.id";
+        }
+        sql_query += &format!(
+            "\nAND (c.variant_group IS NULL OR NOT EXISTS (SELECT 1 FROM channels v WHERE {sibling}))"
+        );
     }
     if is_history {
         sql_query += "\nORDER BY last_watched DESC";
-    } else if filters.season.is_some() {
-        sql_query += &format!("\nORDER BY episode_num {0}, name {0}", order)
     } else if filters.sort != sort_type::PROVIDER {
         sql_query += &format!("\nORDER BY name {}", order);
     } else {
@@ -860,13 +839,8 @@ fn search_channels(sql: &rusqlite::Connection, filters: Filters) -> Result<Vec<C
     params.extend(to_to_sql(&keywords));
     params.extend(to_to_sql(&media_types));
     params.extend(to_to_sql(&filters.source_ids));
-    if let Some(ref series_id) = filters.series_id {
-        params.push(series_id);
-    } else if let Some(ref group) = filters.group_id {
+    if let Some(ref group) = filters.group_id {
         params.push(group);
-    }
-    if let Some(ref season) = filters.season {
-        params.push(season);
     }
     if dedupe_keywords {
         params.extend(to_to_sql(&keywords));
@@ -1024,73 +998,6 @@ pub fn get_variants(channel_id: i64) -> Result<Vec<Channel>> {
     Ok(channels)
 }
 
-fn search_series(filters: Filters) -> Result<Vec<Channel>> {
-    let sql = get_conn()?;
-    let offset: u16 = filters.page as u16 * PAGE_SIZE as u16 - PAGE_SIZE as u16;
-    let query = filters.query.unwrap_or("".to_string());
-    let keywords: Vec<String> = match filters.use_keywords {
-        true => query
-            .split(" ")
-            .map(|f| format!("%{f}%").to_string())
-            .collect(),
-        false => vec![format!("%{query}%")],
-    };
-    let mut sql_query = format!(
-        r#"
-      SELECT *
-      FROM seasons
-      WHERE ({})
-      AND source_id = ?
-      AND series_id = ?
-      "#,
-        get_keywords_sql(keywords.len()),
-    );
-    let order = match filters.sort {
-        sort_type::ALPHABETICAL_DESC => "DESC",
-        _ => "ASC",
-    };
-    sql_query += &format!("\nORDER BY season_number {}", order);
-    sql_query += "\nLIMIT ?, ?";
-    let mut params: Vec<&dyn rusqlite::ToSql> =
-        Vec::with_capacity(2 + filters.source_ids.len() + keywords.len());
-    params.extend(to_to_sql(&keywords));
-    params.push(filters.source_ids.first().context("no source ids")?);
-    params.push(filters.series_id.as_ref().context("no series id")?);
-    params.push(&offset);
-    params.push(&PAGE_SIZE);
-    let channels: Vec<Channel> = sql
-        .prepare(&sql_query)?
-        .query_map(params_from_iter(params), season_row_to_channel)?
-        .filter_map(Result::ok)
-        .collect();
-    Ok(channels)
-}
-
-fn season_row_to_channel(row: &Row) -> std::result::Result<Channel, rusqlite::Error> {
-    Ok(Channel {
-        id: row.get("id")?,
-        image: row.get("image")?,
-        favorite: false,
-        group: None,
-        group_id: None,
-        media_type: media_type::SEASON,
-        name: row.get("name")?,
-        series_id: row.get("series_id")?,
-        season_id: None,
-        source_id: None,
-        stream_id: None,
-        tv_archive: None,
-        url: None,
-        episode_num: None,
-        hidden: Some(false),
-        variant_group: None,
-        variant_count: None,
-        variant_label: None,
-        display_name: None,
-        watch_ratio: None,
-    })
-}
-
 use crate::bulk_action_type;
 
 fn get_action_params(action: u8) -> Result<(&'static str, u8)> {
@@ -1104,10 +1011,6 @@ fn get_action_params(action: u8) -> Result<(&'static str, u8)> {
 }
 
 pub fn bulk_update(filters: Filters, action: u8) -> Result<()> {
-    if filters.series_id.is_some() && filters.season.is_none() {
-        return Ok(());
-    }
-
     let (field, value) = get_action_params(action)?;
 
     let query = filters.query.as_deref().unwrap_or("");
@@ -1119,10 +1022,7 @@ pub fn bulk_update(filters: Filters, action: u8) -> Result<()> {
         false => vec![format!("%{query}%")],
     };
 
-    if filters.view_type == view_type::CATEGORIES
-        && filters.group_id.is_none()
-        && filters.series_id.is_none()
-    {
+    if filters.view_type == view_type::CATEGORIES && filters.group_id.is_none() {
         return apply_bulk_categories(&filters, field, value, &keywords);
     }
 
@@ -1178,13 +1078,10 @@ fn apply_bulk_categories(
 
 fn apply_bulk_hidden(filters: &Filters, field: &str, value: u8, keywords: &[String]) -> Result<()> {
     let sql = get_conn()?;
-    let media_types = match filters.series_id.is_some() {
-        true => vec![1],
-        false => filters
-            .media_types
-            .clone()
-            .context("media types not found")?,
-    };
+    let media_types = filters
+        .media_types
+        .clone()
+        .context("media types not found")?;
 
     let mut params: Vec<&dyn rusqlite::ToSql> = Vec::new();
 
@@ -1242,13 +1139,10 @@ fn apply_bulk_channels(
     keywords: &[String],
 ) -> Result<()> {
     let sql = get_conn()?;
-    let media_types = match filters.series_id.is_some() {
-        true => vec![1],
-        false => filters
-            .media_types
-            .clone()
-            .context("media types not found")?,
-    };
+    let media_types = filters
+        .media_types
+        .clone()
+        .context("media types not found")?;
 
     let mut sql_query = format!(
         r#"
@@ -1266,17 +1160,12 @@ fn apply_bulk_channels(
         generate_placeholders(filters.source_ids.len()),
     );
 
-    if filters.view_type == view_type::FAVORITES && filters.series_id.is_none() {
+    if filters.view_type == view_type::FAVORITES {
         sql_query += "\nAND favorite = 1";
     }
 
-    if filters.series_id.is_some() {
-        sql_query += "\nAND series_id = ?";
-    } else if filters.group_id.is_some() {
+    if filters.group_id.is_some() {
         sql_query += "\nAND group_id = ?";
-    }
-    if filters.season.is_some() {
-        sql_query += "\nAND season_id = ?";
     }
 
     if filters.view_type == view_type::HISTORY {
@@ -1292,13 +1181,8 @@ fn apply_bulk_channels(
     params.extend(to_to_sql(keywords));
     params.extend(to_to_sql(&media_types));
     params.extend(to_to_sql(&filters.source_ids));
-    if let Some(ref series_id) = filters.series_id {
-        params.push(series_id);
-    } else if let Some(ref group) = filters.group_id {
+    if let Some(ref group) = filters.group_id {
         params.push(group);
-    }
-    if let Some(ref season) = filters.season {
-        params.push(season);
     }
 
     sql.execute(&sql_query, params_from_iter(params))?;
@@ -1309,10 +1193,7 @@ fn search_hidden(filters: Filters) -> Result<Vec<Channel>> {
     let sql = get_conn()?;
     let offset: u16 = filters.page as u16 * PAGE_SIZE as u16 - PAGE_SIZE as u16;
 
-    let media_types = match filters.series_id.is_some() {
-        true => vec![1],
-        false => filters.media_types.clone().unwrap(),
-    };
+    let media_types = filters.media_types.clone().unwrap();
 
     let query = filters.query.unwrap_or("".to_string());
     let keywords: Vec<String> = match filters.use_keywords {
@@ -2356,6 +2237,60 @@ pub fn clear_history() -> Result<()> {
     Ok(())
 }
 
+/// Saisons d'une série et leurs épisodes (non masqués), pour la fiche série.
+/// Contrairement à `search`, pas de pagination : une saison d'anime dépasse
+/// souvent `PAGE_SIZE`. Les saisons sans épisode visible sont omises ;
+/// « Uncategorized » (`NO_SEASON_NUMBER`, négatif) passe en dernier.
+pub fn get_series_episodes(series_id: u64, source_id: i64) -> Result<Vec<SeriesSeason>> {
+    let sql = get_conn()?;
+    series_episodes(&sql, series_id, source_id)
+}
+
+fn series_episodes(
+    sql: &rusqlite::Connection,
+    series_id: u64,
+    source_id: i64,
+) -> Result<Vec<SeriesSeason>> {
+    let mut seasons: Vec<SeriesSeason> = sql
+        .prepare(
+            r#"
+            SELECT id, season_number, name, image FROM seasons
+            WHERE series_id = ? AND source_id = ?
+            ORDER BY season_number < 0, season_number
+            "#,
+        )?
+        .query_map(params![series_id, source_id], |row| {
+            Ok(SeriesSeason {
+                id: row.get("id")?,
+                season_number: row.get("season_number")?,
+                name: row.get("name")?,
+                image: row.get("image")?,
+                episodes: Vec::new(),
+            })
+        })?
+        .filter_map(Result::ok)
+        .collect();
+    let index: HashMap<i64, usize> = seasons.iter().enumerate().map(|(i, s)| (s.id, i)).collect();
+    let episodes = sql
+        .prepare(
+            r#"
+            SELECT * FROM channels
+            WHERE series_id = ? AND source_id = ? AND hidden = 0 AND url IS NOT NULL
+            ORDER BY episode_num, name
+            "#,
+        )?
+        .query_map(params![series_id, source_id], row_to_channel)?
+        .filter_map(Result::ok)
+        .collect::<Vec<_>>();
+    for episode in episodes {
+        if let Some(&i) = episode.season_id.and_then(|id| index.get(&id)) {
+            seasons[i].episodes.push(episode);
+        }
+    }
+    seasons.retain(|s| !s.episodes.is_empty());
+    Ok(seasons)
+}
+
 pub fn find_all_episodes_after(channel: &Channel) -> Result<Vec<String>> {
     let sql = get_conn()?;
     Ok(sql
@@ -2840,11 +2775,9 @@ mod tests_variants {
             media_types: Some(vec![media_type::MOVIE]),
             view_type,
             page: 1,
-            series_id: None,
             group_id,
             use_keywords: false,
             sort: sort_type::PROVIDER,
-            season: None,
             language: None,
         }
     }
@@ -2957,6 +2890,39 @@ mod tests_variants {
         .unwrap();
         let result = search_channels(&conn, filters("", view_type::HISTORY, None)).unwrap();
         assert_eq!(names(&result), vec!["FR| Jumanji : Bienvenue"]);
+    }
+
+    #[test]
+    fn series_episodes_are_grouped_by_season() {
+        let conn = setup();
+        conn.execute_batch(
+            r#"
+            CREATE TABLE seasons (id INTEGER PRIMARY KEY, name TEXT, season_number INTEGER,
+              series_id INTEGER, source_id INTEGER, image TEXT);
+            INSERT INTO seasons VALUES (100, 'Season 2', 2, 7, 1, NULL),
+              (101, 'Uncategorized', -9999, 7, 1, NULL), (102, 'Season 1', 1, 7, 1, '/s1.jpg'),
+              (103, 'Season 3', 3, 7, 1, NULL);
+            INSERT INTO channels (name, url, media_type, source_id, series_id, season_id, episode_num, hidden) VALUES
+              ('S2 E2', 'http://e', 1, 1, 7, 100, 2, 0), ('S2 E1', 'http://e', 1, 1, 7, 100, 1, 0),
+              ('S1 E1', 'http://e', 1, 1, 7, 102, 1, 0), ('Extra', 'http://e', 1, 1, 7, 101, NULL, 0),
+              ('Hidden', 'http://e', 1, 1, 7, 103, 1, 1), ('Other source', 'http://e', 1, 2, 7, 102, 2, 0);
+            "#,
+        )
+        .unwrap();
+        let seasons = series_episodes(&conn, 7, 1).unwrap();
+        let summary: Vec<(String, Vec<String>)> = seasons
+            .iter()
+            .map(|s| (s.name.clone(), s.episodes.iter().map(|e| e.name.clone()).collect()))
+            .collect();
+        assert_eq!(
+            summary,
+            vec![
+                ("Season 1".to_string(), vec!["S1 E1".to_string()]),
+                ("Season 2".to_string(), vec!["S2 E1".to_string(), "S2 E2".to_string()]),
+                ("Uncategorized".to_string(), vec!["Extra".to_string()]),
+            ]
+        );
+        assert_eq!(seasons[0].image.as_deref(), Some("/s1.jpg"));
     }
 
     #[test]

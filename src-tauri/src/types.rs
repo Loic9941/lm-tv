@@ -62,6 +62,17 @@ pub struct Season {
     pub source_id: i64,
 }
 
+/// Une saison et ses épisodes, pour la fiche série (`get_series_episodes`).
+#[derive(Clone, PartialEq, Debug, Deserialize, Serialize)]
+pub struct SeriesSeason {
+    pub id: i64,
+    pub season_number: i64,
+    pub name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub image: Option<String>,
+    pub episodes: Vec<Channel>,
+}
+
 #[derive(Clone, PartialEq, Debug, Deserialize, Serialize)]
 pub struct Source {
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -210,11 +221,9 @@ pub struct Filters {
     pub media_types: Option<Vec<u8>>,
     pub view_type: u8,
     pub page: u8,
-    pub series_id: Option<i64>,
     pub group_id: Option<i64>,
     pub use_keywords: bool,
     pub sort: u8,
-    pub season: Option<i64>,
     /// Langue/région des catégories (« FR », « EU »…), voir `metadata::parse_category_name`.
     #[serde(default)]
     pub language: Option<String>,

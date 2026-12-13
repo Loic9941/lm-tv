@@ -1,6 +1,6 @@
 # Fiche série (`/series/:id`) — plan
 
-> Rédigé le 2026-12-07. Statut : **phases 1 et 2 faites** (2026-12-13), phase 3 à faire.
+> Rédigé le 2026-12-07. Statut : **phases 1 à 3 faites** (2026-12-13).
 
 ## État (2026-12-13)
 
@@ -15,8 +15,26 @@
   `memory.PendingNode`, ouvert par `HomeComponent` après son premier chargement (Échap
   dans les saisons revient à la recherche d'avant, pas à la fiche). Les puces de version
   restent (une série par langue) : « Episodes » ouvre la version choisie.
-- Écart : la logique de `click()` n'a pas été extraite dans un service ; la tuile ne
-  l'utilise plus que pour groupes et saisons.
+- **Phase 3** : commande `get_series_episodes(channelId)` (`xtream::get_series_episodes`
+  → `get_episodes` puis `sql::get_series_episodes`) : toutes les saisons et leurs épisodes
+  non masqués, **sans pagination** (`search` est limité à 36 résultats par page, trop peu
+  pour une saison d'anime). Saisons sans épisode omises, « Uncategorized » en dernier.
+  Section « Episodes » de la fiche : puces de saison (`season-N`), liste (`episode-N`) avec
+  vignette (image de l'épisode, sinon de la saison), numéro et titre nettoyé
+  (`episodeTitle` : la partie après `S01E02`, sinon « Episode N »). Clic → `play` (les
+  épisodes suivants sont ajoutés par `find_all_episodes_after`) ; second clic = Stop.
+  Clavier : Gauche/Droite entre saisons, Bas/Haut entre épisodes. Le bouton « Episodes »
+  du hero fait défiler jusqu'à la section. `memory.PendingNode` (phase 2) est retiré.
+- Corrigé au passage : `xtream_season_to_season` prenait l'`overview` (texte) comme image
+  de saison à défaut de couverture.
+- **Arbre Saisons → Épisodes de l'accueil retiré** (2026-12-13) : nœuds `Series`/`Season`,
+  `Filters.series_id`/`season` (TS et Rust, et leurs branches dans `search`, `bulk_update`,
+  `search_hidden`), `search_series`, `media_type` 4 (`SEASON`), commande Tauri
+  `get_episodes` (la fonction Rust reste, appelée par `get_series_episodes`),
+  `memory.SeriesRefreshed` et `memory.HideChannels`. Le seul nœud de l'accueil est la
+  catégorie.
+- Non fait : durée par épisode (`info.duration` n'est pas stocké : il faudrait une colonne
+  sur `channels`), progression par épisode.
 > S'appuie sur la fiche film : [`../movie-details/README.md`](../movie-details/README.md).
 
 ## 0. Constat

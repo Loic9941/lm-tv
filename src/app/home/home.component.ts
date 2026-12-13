@@ -269,13 +269,6 @@ export class HomeComponent implements AfterViewInit, OnDestroy {
               this.prevSearchValue = this.restoreSearch;
               this.restoreSearch = undefined;
             }
-            // « Episodes » depuis une fiche série : ouvrir ses saisons. Le nœud
-            // mémorise la recherche restaurée, Échap y revient.
-            const pending = this.memory.PendingNode;
-            if (pending) {
-              this.memory.PendingNode = undefined;
-              this.memory.SetNode.next(pending);
-            }
           });
         }
       })
@@ -307,11 +300,6 @@ export class HomeComponent implements AfterViewInit, OnDestroy {
 
   async addEvents() {
     this.subscriptions.push(
-      this.memory.HideChannels.subscribe((val) => {
-        this.channelsVisible = val;
-      }),
-    );
-    this.subscriptions.push(
       this.memory.SetFocus.subscribe((focus) => {
         this.focus = focus;
       }),
@@ -328,10 +316,6 @@ export class HomeComponent implements AfterViewInit, OnDestroy {
           ),
         );
         if (dto.type == NodeType.Category) this.filters!.group_id = dto.id;
-        else if (dto.type == NodeType.Series) {
-          this.filters!.series_id = dto.id;
-          this.filters!.source_ids = [dto.sourceId!];
-        } else if (dto.type == NodeType.Season) this.filters!.season = dto.id;
 
         if (this.filters!.view_type == ViewMode.Hidden) {
           this.filters!.view_type = ViewMode.Categories;
@@ -578,10 +562,6 @@ export class HomeComponent implements AfterViewInit, OnDestroy {
     this.refreshBrowseIfActive();
   }
 
-  filtersVisible() {
-    return !this.filters?.series_id;
-  }
-
   /** Liste du filtre Category (non bloquant). */
   async loadCategories() {
     if (!this.filters) return;
@@ -622,11 +602,9 @@ export class HomeComponent implements AfterViewInit, OnDestroy {
 
   async switchMode(viewMode: ViewMode) {
     if (viewMode == this.filters?.view_type) return;
-    this.filters!.series_id = undefined;
     // Le filtre Category suit l'utilisateur d'un onglet à l'autre.
     this.filters!.group_id = this.selectedCategory;
     this.filters!.view_type = viewMode;
-    this.filters!.season = undefined;
     this.clearSearch();
     this.nodeStack.clear();
     await this.load();
@@ -689,12 +667,6 @@ export class HomeComponent implements AfterViewInit, OnDestroy {
   async goBack() {
     var node = this.nodeStack.pop();
     if (node.type == NodeType.Category) this.filters!.group_id = this.selectedCategory;
-    else if (node.type == NodeType.Series) {
-      this.filters!.series_id = undefined;
-      this.filters!.source_ids = Array.from(this.memory.Sources.keys());
-    } else if (node.type == NodeType.Season) {
-      this.filters!.season = undefined;
-    }
     if (node.query) {
       this.search.nativeElement.value = node.query;
       this.filters!.query = node.query;
@@ -923,8 +895,6 @@ export class HomeComponent implements AfterViewInit, OnDestroy {
       ...base,
       query: "",
       group_id: undefined,
-      series_id: undefined,
-      season: undefined,
       view_type: viewType,
       page: 1,
     });
@@ -1149,11 +1119,8 @@ export class HomeComponent implements AfterViewInit, OnDestroy {
   changeFocusArea(down: boolean) {
     let increment = down ? 1 : -1;
     this.focusArea += increment;
-    // Sauter la zone Filters si elle est masquée (série en cours, ou mode browse)
-    if (
-      this.focusArea == FocusArea.Filters &&
-      (!this.filtersVisible() || !this.filterBarVisible())
-    )
+    // Sauter la zone Filters si elle est masquée (mode browse)
+    if (this.focusArea == FocusArea.Filters && !this.filterBarVisible())
       this.focusArea += increment;
     if (this.focusArea < 0) this.focusArea = 0;
     this.applyFocusArea(down);
@@ -1228,9 +1195,6 @@ export class HomeComponent implements AfterViewInit, OnDestroy {
   }
 
   async bulkAction(action: BulkActionType) {
-    if (this.filters?.series_id && !this.filters?.season) {
-      return;
-    }
     const actionName = BulkActionType[action].toLowerCase();
     try {
       await invoke("bulk_update", { filters: this.filters, action: action });

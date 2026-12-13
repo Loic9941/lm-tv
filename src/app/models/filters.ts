@@ -9,10 +9,8 @@ export class Filters {
   public view_type!: ViewMode;
   public page!: number;
   public group_id?: number;
-  public series_id?: number;
   public use_keywords!: boolean;
   public sort?: SortType;
-  public season?: number;
   /** Langue/région des catégories (filtre de l'accueil). */
   public language?: string;
 }

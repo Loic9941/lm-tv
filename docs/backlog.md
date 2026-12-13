@@ -74,6 +74,8 @@ fenêtre mpv. (La fiche film gère désormais Play/Stop, voir « Corrigé ».)
 
 ## Corrigé
 
+- **D11** (2026-12-13) · L'arbre Saisons → Épisodes de l'accueil, devenu inaccessible
+  avec la fiche série, est retiré. Voir [`series-details/README.md`](series-details/README.md).
 - **R3** (2026-12-07) · La langue fait désormais partie du cache de métadonnées
   (`movie_metadata.language`, migration n°14), avec un réglage « TMDB language ».
   Voir [`movie-details/README.md`](movie-details/README.md) §3.3.

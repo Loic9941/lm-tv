@@ -37,8 +37,6 @@ export class MemoryService {
   public Refresh: Subject<boolean> = new Subject();
   public RefreshSources: Subject<boolean> = new Subject();
   public AddingAdditionalSource = false;
-  public SeriesRefreshed: Map<number, boolean> = new Map();
-  public HideChannels: Subject<boolean> = new Subject();
   public CustomSourceIds: Set<number> = new Set();
   public XtreamSourceIds: Set<number> = new Set();
   public ModalRef?: NgbModalRef;
@@ -49,9 +47,6 @@ export class MemoryService {
   /** Contexte de recherche sauvegardé avant d'ouvrir la page de détail d'un film.
    *  Consommé (et vidé) par HomeComponent au retour pour restaurer la recherche. */
   public MovieContext?: Filters;
-  /** Nœud à ouvrir au retour sur l'accueil (bouton « Episodes » de la fiche
-   *  série). Consommé (et vidé) par HomeComponent après le premier chargement. */
-  public PendingNode?: SetNodeDTO;
   private downloadingChannels: Map<number, [number, Subject<boolean>]> = new Map();
   public LoadingNotification: boolean = false;
   public AppVersion?: string;

@@ -130,8 +130,6 @@ pub fn disabled_media_types(settings: &Settings) -> Vec<u8> {
 /// Retire des filtres les types de média désactivés. Appliqué côté backend à
 /// chaque `search` / `bulk_update` : grille, catégories, rangées du browse et
 /// actions groupées respectent le réglage, quel que soit l'état du frontend.
-/// Les épisodes d'une série (`series_id`) ne sont pas concernés : `sql::search`
-/// force leur type.
 pub fn apply_media_type_settings(filters: &mut crate::types::Filters) -> Result<()> {
     let disabled = disabled_media_types(&get_settings()?);
     if let Some(media_types) = filters.media_types.as_mut() {

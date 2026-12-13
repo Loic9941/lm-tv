@@ -25,7 +25,7 @@ commandes Tauri (`invoke("nom_commande", {...})`).
 | `lib.rs` | Point d'entrée Tauri : plugins, `generate_handler!` (liste de **toutes** les commandes), wrappers `#[tauri::command]` qui délèguent aux modules et mappent les erreurs (`map_err_frontend`) |
 | `sql.rs` | Schéma, migrations, toutes les requêtes. ~2000 lignes : search, favoris, historique, groupes, sources, EPG, métadonnées, progression |
 | `m3u.rs` | Import M3U/M3U8 (fichier ou lien). Classification film = URL `.mp4`/`.mkv` |
-| `xtream.rs` | Import Xtream (live, VOD, séries), `get_episodes`, `build_xtream_url` |
+| `xtream.rs` | Import Xtream (live, VOD, séries), `get_episodes` / `get_series_episodes`, `build_xtream_url` |
 | `recommend.rs` | Suggestions de films (carrousel de l'accueil, rangée « Recommended for You ») : profil langue/catégorie/genres, score, tirage pondéré. Voir [`recommendations.md`](recommendations.md) |
 | `metadata.rs` | Fiche film : nettoyage du nom, résolution Xtream `get_vod_info` → TMDB, cache 30 j. Voir [`movie-details/`](movie-details/README.md) |
 | `mpv.rs` | Lancement de mpv (`play`, `play_trailer`, `cancel_play`), arguments, sondage IPC de la progression |
@@ -50,11 +50,11 @@ un « vrai film » = `MOVIE` sans `episode_num` (cf. `mpv::is_true_movie`,
 Toutes déclarées dans `lib.rs` (`generate_handler!`). Groupes principaux :
 
 - **Sources** : `get_m3u8`, `get_m3u8_from_link`, `get_xtream`, `refresh_source`, `refresh_all`, `get_sources`, `delete_source`, `toggle_source`, `update_source`, `source_name_exists`, `get_enabled_sources`, `get_all_expiries`.
-- **Navigation / recherche** : `search`, `get_episodes`, `get_channel_by_id`, `group_auto_complete`, `group_exists`, `group_not_empty`, `channel_exists`.
+- **Navigation / recherche** : `search`, `get_channel_by_id`, `group_auto_complete`, `group_exists`, `group_not_empty`, `channel_exists`.
 - **Actions sur canaux** : `favorite_channel`, `unfavorite_channel`, `hide_channel`, `hide_group`, `bulk_update`, `add_last_watched`, `remove_from_history`, `clear_history`, `backup_favs`, `restore_favs`.
 - **Lecture** : `play` (`channel, record, recordPath, startFromSec?`), `cancel_play`, `play_trailer`, `download`, `abort_download`.
 - **Filtres de l'accueil** : `get_categories` (`filters`) → `Category[]` ; `search` accepte `filters.language`.
-- **Fiche film / série** : `get_movie_metadata` (`channelId, refresh?, language?` ; accepte `MOVIE` et `SERIE`, champ `kind`), `get_watch_progress` (`channelId`), `get_movie_variants` (`channelId`).
+- **Fiche film / série** : `get_movie_metadata` (`channelId, refresh?, language?` ; accepte `MOVIE` et `SERIE`, champ `kind`), `get_series_episodes` (`channelId` → `SeriesSeason[]`, saisons et épisodes sans pagination), `get_watch_progress` (`channelId`), `get_movie_variants` (`channelId`).
 - **Suggestions** : `get_recommendations` (`sourceIds, limit, language?`).
 - **Personnalisé / partage** : `add_custom_channel`, `edit_custom_channel`, `delete_custom_channel`, `get_custom_channel_extra_data`, `add_custom_group`, `edit_custom_group`, `delete_custom_group`, `add_custom_source`, `share_custom_*`, `import`.
 - **EPG** : `get_epg`, `add_epg`, `remove_epg`, `get_epg_ids`, `on_start_check_epg`.
@@ -183,14 +183,14 @@ Frontend :
 | `/setup` | `setup/` | Ajout de source |
 | `/settings` | `settings/` | Réglages + tuiles par source |
 | `/movie/:id` | `movie-details/` | Fiche film |
-| `/series/:id` | `movie-details/` (mode série, `isSeries`) | Fiche série : synopsis, saisons, créateurs ; « Episodes » ouvre l'arbre Saisons → Épisodes de l'accueil (`memory.PendingNode`) |
+| `/series/:id` | `movie-details/` (mode série, `isSeries`) | Fiche série : synopsis, créateurs, puces de saison et liste des épisodes (lecture directe) |
 
 - `channel-tile/` : deux formats, choisis par le conteneur (`[poster]`) pour garder une grille
   homogène. **Affiche 2:3** (grille ou rangée ne contenant que des films/séries,
   `isPosterType`) avec titre et année sous l'image. **Paysage 16:9** sinon, avec le titre en
   surimpression. Les tailles suivent la fenêtre (`clamp(…vw…)`) : `gridColumns()` lit les
-  colonnes réellement rendues (`grid-template-columns`), sans constante à synchroniser. Clic : film → `/movie/:id` ; série → `/series/:id` ; groupe/saison → navigation
-  dans l'arbre ; live/épisode → `play` direct. Film en plusieurs versions : pastille
+  colonnes réellement rendues (`grid-template-columns`), sans constante à synchroniser. Clic : film → `/movie/:id` ; série → `/series/:id` ; catégorie → nœud de
+  l'accueil (`SetNode`, seul type de nœud) ; live/épisode → `play` direct. Film en plusieurs versions : pastille
   « FR 5 ▾ » en haut à gauche. Le menu (`get_movie_variants`) change la version que
   représente la carte. Le choix n'est pas mémorisé. Clic droit : menu contextuel (record, favoris,
   hide, EPG, restream…).

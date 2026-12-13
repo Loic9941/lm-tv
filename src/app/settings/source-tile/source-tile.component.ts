@@ -40,7 +40,6 @@ export class SourceTileComponent {
   }
 
   async refresh() {
-    if (this.source?.source_type == SourceType.Xtream) this.memory.SeriesRefreshed.clear();
     await this.memory.tryIPC(
       "Successfully updated source",
       "Failed to refresh source",

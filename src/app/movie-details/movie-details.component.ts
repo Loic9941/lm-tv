@@ -8,15 +8,14 @@ import { ErrorService } from "../error.service";
 import { ToastrService } from "ngx-toastr";
 import { Subscription } from "rxjs";
 import { MediaType } from "../models/mediaType";
-import { MemoryService } from "../memory.service";
-import { NodeType } from "../models/nodeType";
+import { SeriesSeason } from "../models/seriesSeason";
 
 /**
  * Page de détail d'un film (route `/movie/:id`) ou d'une série (`/series/:id`).
  *
  * Mode série (`isSeries`, déduit du `media_type` du canal) : pas de lecture
- * ni de progression ; le bouton principal « Episodes » ouvre l'arbre
- * Saisons → Épisodes de l'accueil.
+ * ni de progression au niveau de la série ; la section « Episodes » liste les
+ * saisons (puces) et leurs épisodes, lus directement depuis la page.
  *
  * Affiche les métadonnées résolues par la commande `get_movie_metadata`
  * (phase 1 backend : Xtream provider d'abord, TMDB en repli, cache SQLite)
@@ -42,8 +41,15 @@ export class MovieDetailsComponent implements OnInit, OnDestroy {
   channelError?: string;
   showPoster = true;
   showBackdrop = true;
-  /** Vrai pendant le chargement des épisodes (bouton « Episodes »). */
-  openingEpisodes = false;
+  /** Séries : saisons et épisodes (`get_series_episodes`). */
+  seasons: SeriesSeason[] = [];
+  selectedSeason = 0;
+  episodesLoading = false;
+  episodesError?: string;
+  /** Épisode en cours de lecture (mpv ouvert) : un seul à la fois. */
+  playingEpisodeId?: number;
+  /** Vignettes d'épisodes qui n'ont pas pu être chargées. */
+  brokenThumbs = new Set<number>();
   private subscriptions: Subscription[] = [];
 
   constructor(
@@ -51,7 +57,6 @@ export class MovieDetailsComponent implements OnInit, OnDestroy {
     private router: Router,
     private error: ErrorService,
     private toastr: ToastrService,
-    private memory: MemoryService,
   ) { }
 
   ngOnInit(): void {
@@ -92,7 +97,8 @@ export class MovieDetailsComponent implements OnInit, OnDestroy {
     }
     // Progression chargée à l'ouverture, puis à la fin de chaque lecture
     // (`startPlayback`). Pas de mise à jour pendant la lecture.
-    if (!this.isSeries) this.loadProgress();
+    if (this.isSeries) this.loadEpisodes();
+    else this.loadProgress();
     this.loadVariants();
     await this.loadMetadata(false);
     this.loading = false;
@@ -114,8 +120,10 @@ export class MovieDetailsComponent implements OnInit, OnDestroy {
    * progression sont partagés par toutes les versions : rien à recharger.
    */
   selectVariant(variant: Channel): void {
-    if (this.playing || variant.id == this.channel?.id) return;
+    if (this.playing || this.playingEpisodeId != null || variant.id == this.channel?.id) return;
     this.channel = { ...variant, favorite: this.channel?.favorite ?? variant.favorite };
+    // Série : chaque langue a ses propres épisodes.
+    if (this.isSeries) this.loadEpisodes();
   }
 
   /** Progression de lecture (phase 4) : jamais bloquante. */
@@ -160,31 +168,130 @@ export class MovieDetailsComponent implements OnInit, OnDestroy {
   }
 
   /**
-   * Ouvre les saisons de la série sur l'accueil : mêmes étapes que l'ancien clic
-   * sur la tuile (`get_episodes` une fois par session, puis `SetNode`). Le nœud
-   * est transmis via `memory.PendingNode` et ouvert après le retour à l'accueil.
+   * Saisons et épisodes (non bloquant). Le backend récupère les épisodes chez
+   * le fournisseur au premier appel, puis lit la base.
    */
-  async openEpisodes(): Promise<void> {
-    const channel = this.channel;
-    if (!channel?.id || this.openingEpisodes) return;
-    this.openingEpisodes = true;
+  async loadEpisodes(): Promise<void> {
+    const channelId = this.channel?.id;
+    if (!channelId) return;
+    this.episodesLoading = true;
+    this.episodesError = undefined;
     try {
-      if (!this.memory.SeriesRefreshed.has(channel.id)) {
-        await invoke("get_episodes", { channel });
-        this.memory.SeriesRefreshed.set(channel.id, true);
-      }
-      this.memory.PendingNode = {
-        id: parseInt(channel.url!, 10),
-        name: this.displayName,
-        type: NodeType.Series,
-        sourceId: channel.source_id,
-      };
-      this.goBack();
+      const seasons = (await invoke("get_series_episodes", { channelId })) as SeriesSeason[];
+      if (this.channel?.id != channelId) return; // version changée entre-temps
+      this.seasons = seasons;
+      this.selectedSeason = 0;
     } catch (e) {
-      this.error.handleError(e, "Failed to fetch series");
+      console.error(e);
+      if (this.channel?.id != channelId) return;
+      this.seasons = [];
+      this.episodesError = typeof e === "string" ? e : "Failed to load the episodes";
     } finally {
-      this.openingEpisodes = false;
+      if (this.channel?.id == channelId) this.episodesLoading = false;
     }
+  }
+
+  get currentSeason(): SeriesSeason | undefined {
+    return this.seasons[this.selectedSeason];
+  }
+
+  selectSeason(index: number): void {
+    if (index < 0 || index >= this.seasons.length) return;
+    this.selectedSeason = index;
+  }
+
+  /** Bouton « Episodes » du hero : descend à la liste et y place le focus. */
+  openEpisodes(): void {
+    document.getElementById("episodes")?.scrollIntoView({ behavior: "smooth", block: "start" });
+    this.focusElement(this.seasons.length > 1 ? `season-${this.selectedSeason}` : "episode-0");
+  }
+
+  /**
+   * Lecture d'un épisode : `play` ajoute les épisodes suivants de la saison à
+   * la playlist mpv (`find_all_episodes_after`). Second clic = Stop, comme sur
+   * la fiche film (une seule instance mpv).
+   */
+  async playEpisode(episode: Channel): Promise<void> {
+    if (this.playingEpisodeId != null) {
+      if (this.playingEpisodeId == episode.id) {
+        try {
+          await invoke("cancel_play", { sourceId: episode.source_id, channelId: episode.id });
+        } catch (e) {
+          this.error.handleError(e);
+        }
+      }
+      return;
+    }
+    this.playingEpisodeId = episode.id;
+    try {
+      await invoke("play", { channel: episode, record: false, recordPath: null, startFromSec: null });
+      invoke("add_last_watched", { id: episode.id }).catch((e) => console.error(e));
+    } catch (e) {
+      this.error.handleError(e);
+    } finally {
+      this.playingEpisodeId = undefined;
+    }
+  }
+
+  /**
+   * Titre lisible : la partie après « S01E02 » (« Dark - S01E02 - Lies » →
+   * « Lies »), « Episode 2 » s'il ne reste rien, sinon le nom tel quel.
+   */
+  episodeTitle(episode: Channel): string {
+    const name = episode.name ?? "";
+    const match = /S\d{1,3}\s*[ ._-]?\s*E\d{1,4}\s*[-–:|.]*\s*(.*)$/i.exec(name);
+    if (!match) return name;
+    return match[1].trim() || (episode.episode_num != null ? `Episode ${episode.episode_num}` : name);
+  }
+
+  /** Vignette : image de l'épisode, sinon celle de la saison. */
+  episodeImage(episode: Channel): string | undefined {
+    if (episode.id != null && this.brokenThumbs.has(episode.id)) return undefined;
+    return episode.image || this.currentSeason?.image;
+  }
+
+  onThumbError(episode: Channel): void {
+    if (episode.id != null) this.brokenThumbs.add(episode.id);
+  }
+
+  /** Gauche/Droite entre les saisons, Bas vers le premier épisode. */
+  onSeasonKey(event: KeyboardEvent, index: number): void {
+    let target: string | undefined;
+    if (event.key == "ArrowRight" && index + 1 < this.seasons.length) {
+      this.selectSeason(index + 1);
+      target = `season-${index + 1}`;
+    } else if (event.key == "ArrowLeft" && index > 0) {
+      this.selectSeason(index - 1);
+      target = `season-${index - 1}`;
+    } else if (event.key == "ArrowDown") {
+      target = "episode-0";
+    }
+    if (target) {
+      event.preventDefault();
+      this.focusElement(target);
+    }
+  }
+
+  /** Haut/Bas entre les épisodes ; Haut depuis le premier remonte aux saisons. */
+  onEpisodeKey(event: KeyboardEvent, index: number): void {
+    const count = this.currentSeason?.episodes.length ?? 0;
+    let target: string | undefined;
+    if (event.key == "ArrowDown" && index + 1 < count) target = `episode-${index + 1}`;
+    else if (event.key == "ArrowUp" && index > 0) target = `episode-${index - 1}`;
+    else if (event.key == "ArrowUp" && this.seasons.length > 1) target = `season-${this.selectedSeason}`;
+    if (target) {
+      event.preventDefault();
+      this.focusElement(target);
+    }
+  }
+
+  /** Focus après le rendu (la liste change quand on change de saison). */
+  private focusElement(id: string): void {
+    setTimeout(() => {
+      const element = document.getElementById(id);
+      element?.focus();
+      element?.scrollIntoView({ block: "nearest" });
+    });
   }
 
   /** « 3 seasons » (saisons proposées par le fournisseur, sinon TMDB). */

@@ -8,7 +8,7 @@ use tauri::{AppHandle, Manager, State};
 use tokio::sync::Mutex;
 use types::{
     AppState, Channel, CustomChannel, CustomChannelExtraData, EPG, EPGNotify, Filters, Group,
-    IdName, MovieMetadata, NetworkInfo, Settings, Source, WatchProgress,
+    IdName, MovieMetadata, NetworkInfo, SeriesSeason, Settings, Source, WatchProgress,
 };
 #[cfg(any(target_os = "macos", target_os = "windows"))]
 use {
@@ -68,7 +68,6 @@ pub fn run() {
             bulk_update,
             get_xtream,
             refresh_source,
-            get_episodes,
             favorite_channel,
             unfavorite_channel,
             source_name_exists,
@@ -120,6 +119,7 @@ pub fn run() {
             get_all_expiries,
             get_channel_by_id,
             get_movie_metadata,
+            get_series_episodes,
             get_watch_progress,
             play_trailer,
             get_movie_variants,
@@ -287,13 +287,6 @@ async fn refresh_source(source: Source) -> Result<(), String> {
 #[tauri::command]
 async fn refresh_all() -> Result<(), String> {
     utils::refresh_all().await.map_err(map_err_frontend)
-}
-
-#[tauri::command]
-async fn get_episodes(channel: Channel) -> Result<(), String> {
-    xtream::get_episodes(channel)
-        .await
-        .map_err(map_err_frontend)
 }
 
 #[tauri::command(async)]
@@ -619,6 +612,15 @@ async fn get_movie_metadata(
     language: Option<String>,
 ) -> Result<MovieMetadata, String> {
     metadata::get_movie_metadata(channel_id, refresh, language)
+        .await
+        .map_err(map_err_frontend)
+}
+
+/// Saisons et épisodes d'une série Xtream (fiche série). Les épisodes sont
+/// d'abord récupérés chez le fournisseur s'ils ne sont pas encore en base.
+#[tauri::command]
+async fn get_series_episodes(channel_id: i64) -> Result<Vec<SeriesSeason>, String> {
+    xtream::get_series_episodes(channel_id)
         .await
         .map_err(map_err_frontend)
 }
