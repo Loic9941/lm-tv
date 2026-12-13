@@ -5,6 +5,10 @@
    ========================================================================== */
 
 .details-page {
+  /* Largeur de contenu partagée par le hero et le corps : large cap pour
+     exploiter les écrans larges, gouttières proportionnelles au viewport. */
+  --details-max-width: 1920px;
+  --details-gutter: clamp(1.25rem, 4vw, 5rem);
   min-height: 100vh;
   background: var(--bg);
   color: var(--text);
@@ -86,8 +90,8 @@
   display: flex;
   align-items: flex-end;
   gap: 2rem;
-  padding: 3rem 3rem 2rem;
-  max-width: 1200px;
+  padding: 3rem var(--details-gutter) 2rem;
+  max-width: var(--details-max-width);
   margin: 0 auto;
   min-height: 52vh;
 }
@@ -303,7 +307,8 @@
 .progress-label {
   color: var(--text-muted);
   font-size: 0.8rem;
-  min-width: 3ch;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
   text-align: right;
 }
 
@@ -336,9 +341,9 @@
    ========================================================================== */
 
 .details-body {
-  max-width: 1200px;
+  max-width: var(--details-max-width);
   margin: 0 auto;
-  padding: 1.5rem 3rem 4rem;
+  padding: 1.5rem var(--details-gutter) 4rem;
 }
 
 .details-section {
@@ -602,6 +607,36 @@
   white-space: nowrap;
 }
 
+.episode.current {
+  border-color: var(--border-strong, #4a4a4a);
+  background: var(--bg-elevated, #181818);
+}
+
+.episode.watched .episode-title {
+  color: var(--text-muted);
+}
+
+.episode-progress {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 4px;
+  background: rgba(255, 255, 255, 0.25);
+}
+
+.episode-progress-fill {
+  height: 100%;
+  background: var(--accent);
+}
+
+.episode-watched {
+  flex: 0 0 auto;
+  width: 1.25rem;
+  height: 1.25rem;
+  color: var(--text-muted);
+}
+
 .episode-state {
   flex: 0 0 auto;
   color: var(--accent);
@@ -621,7 +656,7 @@
   .hero-inner {
     flex-direction: column;
     align-items: flex-start;
-    padding: 2rem 1.25rem 1.5rem;
+    padding: 2rem var(--details-gutter) 1.5rem;
     min-height: 0;
   }
 
@@ -634,6 +669,6 @@
   }
 
   .details-body {
-    padding: 1rem 1.25rem 3rem;
+    padding: 1rem var(--details-gutter) 3rem;
   }
 }

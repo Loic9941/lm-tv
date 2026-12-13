@@ -184,6 +184,8 @@ pub async fn watch_self(
         variant_label: None,
         display_name: None,
         watch_ratio: None,
+        progress_label: None,
+        watch_later: false,
     };
     mpv::play(channel, false, None, None, state, app).await
 }
@@ -212,6 +214,8 @@ pub fn share_restream(address: String, channel: Channel, path: String) -> Result
             variant_label: None,
             display_name: None,
             watch_ratio: None,
+            progress_label: None,
+            watch_later: false,
         },
     };
     serialize_to_file(channel, path)

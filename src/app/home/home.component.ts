@@ -899,14 +899,15 @@ export class HomeComponent implements AfterViewInit, OnDestroy {
       page: 1,
     });
     try {
-      const [continuing, favorites, history] = (await Promise.all([
+      const [continuing, watchLater, favorites, history] = (await Promise.all([
         invoke("get_continue_watching", { filters: rowFilters(ViewMode.All) }),
+        invoke("search", { filters: rowFilters(ViewMode.WatchLater) }),
         invoke("search", { filters: rowFilters(ViewMode.Favorites) }),
         invoke("search", { filters: rowFilters(ViewMode.History) }),
       ])) as Channel[][];
       const recommended = await this.loadRecommendations();
-      // Ordre : en cours, suggestions, favoris, puis historique (films
-      // terminés, live, épisodes).
+      // Ordre : en cours, à regarder plus tard, suggestions, favoris, puis
+      // historique (films terminés, live, épisodes).
       const rows: BrowseRow[] = [];
       if (continuing.length > 0)
         rows.push({
@@ -914,6 +915,13 @@ export class HomeComponent implements AfterViewInit, OnDestroy {
           title: "Continue Watching",
           channels: continuing.slice(0, this.BROWSE_ROW_SIZE),
           viewMode: ViewMode.All,
+        });
+      if (watchLater.length > 0)
+        rows.push({
+          key: "watchLater",
+          title: "Watch Later",
+          channels: watchLater.slice(0, this.BROWSE_ROW_SIZE),
+          viewMode: ViewMode.WatchLater,
         });
       if (recommended.length > 0)
         rows.push({

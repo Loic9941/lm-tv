@@ -7,7 +7,7 @@ use crate::types::Channel;
 use crate::types::ChannelPreserve;
 use crate::types::EPG;
 use crate::types::Season;
-use crate::types::SeriesSeason;
+use crate::types::SeriesEpisodes;
 use crate::types::Source;
 use crate::types::XtreamStatus;
 use crate::utils::get_local_time;
@@ -199,6 +199,30 @@ pub async fn get_xtream(mut source: Source, wipe: bool) -> Result<()> {
     Ok(())
 }
 
+/// Après un refresh : réimporte les épisodes des séries regardées, pour leur
+/// rattacher l'historique archivé par `sql::wipe` (Continue Watching, fiche).
+/// Une série disparue ou en échec garde son archive jusqu'au prochain essai.
+/// Appelée par `utils::refresh_source`, une fois la transaction de l'import close.
+pub async fn restore_watched_series(source_id: i64) {
+    let series_ids = sql::archived_series_ids(source_id).unwrap_or_else(|e| {
+        log::log(format!("{e:?}"));
+        Vec::new()
+    });
+    for series_id in series_ids {
+        let channel = match sql::get_series_channel(source_id, series_id) {
+            Ok(Some(channel)) => channel,
+            Ok(None) => continue,
+            Err(e) => {
+                log::log(format!("{e:?}"));
+                continue;
+            }
+        };
+        if let Err(e) = get_episodes(channel).await {
+            log::log(format!("{:?}", e.context(format!("Failed to restore series {series_id}"))));
+        }
+    }
+}
+
 async fn get_xtream_http_data<T>(mut url: Url, action: &str, user_agent: &String) -> Result<T>
 where
     T: serde::de::DeserializeOwned,
@@ -290,6 +314,8 @@ fn convert_xtream_live_to_channel(
         variant_label: None,
         display_name: None,
         watch_ratio: None,
+        progress_label: None,
+        watch_later: false,
     })
 }
 
@@ -321,7 +347,7 @@ fn get_media_type_string(stream_type: u8) -> Result<String> {
 
 /// Saisons et épisodes d'une série (fiche série), récupérés chez le
 /// fournisseur au premier appel (`get_episodes` ne refait rien ensuite).
-pub async fn get_series_episodes(channel_id: i64) -> Result<Vec<SeriesSeason>> {
+pub async fn get_series_episodes(channel_id: i64) -> Result<SeriesEpisodes> {
     let channel = sql::get_channel_by_id(channel_id)?;
     if channel.media_type != media_type::SERIE {
         anyhow::bail!("Channel {channel_id} is not a series");
@@ -401,6 +427,7 @@ fn insert_episodes(
                 }
             }
         }
+        sql::restore_episode_watch_data(tx, source.id.context("no source id")?, series_id)?;
         Ok(())
     })
 }
@@ -533,6 +560,8 @@ fn episode_to_channel(
         variant_label: None,
         display_name: None,
         watch_ratio: None,
+        progress_label: None,
+        watch_later: false,
     })
 }
 

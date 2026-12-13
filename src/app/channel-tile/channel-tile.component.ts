@@ -111,10 +111,14 @@ export class ChannelTileComponent implements OnDestroy, AfterViewInit {
     } catch (e) {
       this.error.handleError(e);
     }
-    invoke("add_last_watched", { id: this.channel?.id }).catch((e) => {
-      console.error(e);
-      this.error.handleError(e);
-    });
+    // Épisodes : datés par le backend au fil de la playlist (la série doit
+    // savoir quel épisode a été vu en dernier, pas celui lancé).
+    if (this.channel?.series_id == null) {
+      invoke("add_last_watched", { id: this.channel?.id }).catch((e) => {
+        console.error(e);
+        this.error.handleError(e);
+      });
+    }
     this.starting = false;
   }
 
@@ -178,6 +182,8 @@ export class ChannelTileComponent implements OnDestroy, AfterViewInit {
 
   /** Sous-titre sous l'affiche : année, sinon type pour les séries. */
   get captionSubtitle(): string | undefined {
+    // Continue Watching : épisode où reprendre la série.
+    if (this.channel?.progress_label) return this.channel.progress_label;
     const year = this.splitYear()[1];
     if (year) return year;
     return this.channel?.media_type == MediaType.serie ? "Series" : undefined;
@@ -243,6 +249,30 @@ export class ChannelTileComponent implements OnDestroy, AfterViewInit {
       }
     } catch (e) {
       this.error.handleError(e, `Failed to add/remove "${this.displayName}" to/from favorites`);
+    }
+  }
+
+  /** Films (hors épisodes) et séries : seuls titres proposés pour « Watch Later ». */
+  canWatchLater(): boolean {
+    if (this.channel?.media_type == MediaType.serie) return true;
+    return this.isMovie() && !this.channel?.series_id && !this.channel?.episode_num;
+  }
+
+  async toggleWatchLater() {
+    const wasListed = !!this.channel!.watch_later;
+    const call = wasListed ? "remove_from_watch_later" : "add_to_watch_later";
+    try {
+      await invoke(call, { channelId: this.channel!.id });
+      this.channel!.watch_later = !wasListed;
+      this.toastr.success(
+        wasListed
+          ? `Removed "${this.displayName}" from Watch Later`
+          : `Added "${this.displayName}" to Watch Later`,
+      );
+      // Rangées de l'accueil : la carte apparaît / disparaît de « Watch Later ».
+      this.memory.Refresh.next(false);
+    } catch (e) {
+      this.error.handleError(e, `Failed to update Watch Later for "${this.displayName}"`);
     }
   }
 

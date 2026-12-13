@@ -5,7 +5,8 @@ use crate::log::log;
 use crate::sort_type;
 use crate::types::{
     ChannelPreserve, CustomChannel, CustomChannelExtraData, EPGNotify, ExportedGroup, Group,
-    IdName, Season, SeriesSeason, StoredMovieMetadata, WatchProgress,
+    EpisodeProgress, IdName, Season, SeriesEpisodes, SeriesSeason, StoredMovieMetadata,
+    WatchProgress,
 };
 use crate::{
     media_type, source_type,
@@ -350,6 +351,42 @@ fn apply_migrations() -> Result<()> {
               ALTER TABLE movie_metadata ADD COLUMN status varchar(50);
             "#,
         ),
+        // Liste « Watch Later » : horodatage d'ajout (NULL = absent de la liste).
+        M::up(
+            r#"
+              ALTER TABLE channels ADD COLUMN watch_later INTEGER;
+              CREATE INDEX index_channels_watch_later ON channels(watch_later);
+            "#,
+        ),
+        // Suivi des épisodes. Un refresh de source supprime les épisodes (ils ne
+        // sont réimportés qu'à l'ouverture de la série) : leur historique est
+        // archivé par URL, puis rattaché à la réimportation. La série elle-même
+        // porte désormais `last_watched` (History) : rempli depuis ses épisodes.
+        M::up(
+            r#"
+              CREATE TABLE IF NOT EXISTS "episode_watch_archive" (
+                "source_id"    INTEGER NOT NULL,
+                "series_id"    INTEGER NOT NULL,
+                "url"          TEXT NOT NULL,
+                "last_watched" INTEGER,
+                "position_sec" REAL,
+                "duration_sec" REAL,
+                "updated_at"   INTEGER,
+                PRIMARY KEY (source_id, url)
+              );
+              UPDATE channels SET last_watched = (
+                SELECT MAX(e.last_watched) FROM channels e
+                WHERE e.source_id = channels.source_id
+                AND e.series_id = CAST(channels.url AS INTEGER)
+              )
+              WHERE media_type = 2 AND last_watched IS NULL AND EXISTS (
+                SELECT 1 FROM channels e
+                WHERE e.source_id = channels.source_id
+                AND e.series_id = CAST(channels.url AS INTEGER)
+                AND e.last_watched IS NOT NULL
+              );
+            "#,
+        ),
     ]);
     migrations.to_latest(&mut sql)?;
     Ok(())
@@ -667,15 +704,90 @@ pub fn get_categories(filters: Filters) -> Result<Vec<crate::types::Category>> {
     Ok(categories)
 }
 
-/// History : un vrai film n'y figure que terminé (live et épisodes : toujours).
-fn history_finished_condition(alias: &str) -> String {
+/// History : un vrai film n'y figure que terminé, une série que si son dernier
+/// épisode est terminé (`finished_series` : leurs ids) ; les épisodes jamais
+/// (la carte de leur série les représente). Live : toujours.
+fn history_finished_condition(alias: &str, finished_series: &[i64]) -> String {
+    let finished = finished_series
+        .iter()
+        .map(i64::to_string)
+        .collect::<Vec<_>>()
+        .join(",");
     format!(
-        " AND NOT ({alias}.media_type = {} AND {alias}.series_id IS NULL AND {alias}.episode_num IS NULL \
+        " AND {alias}.series_id IS NULL \
+         AND NOT ({alias}.media_type = {movie} AND {alias}.episode_num IS NULL \
          AND NOT EXISTS (SELECT 1 FROM watch_progress wp WHERE wp.channel_id = {alias}.id \
-         AND wp.duration_sec > 0 AND wp.position_sec >= wp.duration_sec * {}))",
-        media_type::MOVIE,
-        crate::mpv::FINISHED_RATIO
+         AND wp.duration_sec > 0 AND wp.position_sec >= wp.duration_sec * {ratio})) \
+         AND NOT ({alias}.media_type = {serie} AND {alias}.id NOT IN ({finished}))",
+        movie = media_type::MOVIE,
+        serie = media_type::SERIE,
+        ratio = crate::mpv::FINISHED_RATIO
     )
+}
+
+/// Séries regardées sur ces sources (épisodes avec `last_watched` ou une
+/// progression), de la plus récente à la plus ancienne, avec leur état.
+fn watched_series(
+    sql: &rusqlite::Connection,
+    source_ids: &[i64],
+) -> Result<Vec<(Channel, crate::types::SeriesNext, Option<String>)>> {
+    if source_ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    let series: Vec<(i64, u64)> = sql
+        .prepare(&format!(
+            r#"
+            SELECT c.source_id, c.series_id,
+                   MAX(COALESCE(c.last_watched, 0), COALESCE(wp.updated_at, 0)) AS activity
+            FROM channels c LEFT JOIN watch_progress wp ON wp.channel_id = c.id
+            WHERE c.series_id IS NOT NULL AND c.source_id IN ({})
+            AND (c.last_watched IS NOT NULL OR wp.channel_id IS NOT NULL)
+            GROUP BY c.source_id, c.series_id
+            ORDER BY MAX(activity) DESC
+            LIMIT 50
+            "#,
+            generate_placeholders(source_ids.len())
+        ))?
+        .query_map(params_from_iter(source_ids.iter()), |r| Ok((r.get(0)?, r.get(1)?)))?
+        .filter_map(Result::ok)
+        .collect();
+    let mut result = Vec::with_capacity(series.len());
+    for (source_id, series_id) in series {
+        let Some(channel) = sql
+            .query_row(
+                "SELECT * FROM channels WHERE source_id = ? AND media_type = ? AND url = ? LIMIT 1",
+                params![source_id, media_type::SERIE, series_id.to_string()],
+                row_to_channel,
+            )
+            .optional()?
+        else {
+            continue;
+        };
+        let state = series_state(sql, series_id, source_id)?;
+        result.push((channel, state.next, state.label));
+    }
+    Ok(result)
+}
+
+/// Canal d'une série Xtream (son `url` porte le `series_id`).
+pub fn get_series_channel(source_id: i64, series_id: u64) -> Result<Option<Channel>> {
+    let sql = get_conn()?;
+    Ok(sql
+        .query_row(
+            "SELECT * FROM channels WHERE source_id = ? AND media_type = ? AND url = ? LIMIT 1",
+            params![source_id, media_type::SERIE, series_id.to_string()],
+            row_to_channel,
+        )
+        .optional()?)
+}
+
+/// Ids des séries terminées (History).
+fn finished_series_ids(sql: &rusqlite::Connection, source_ids: &[i64]) -> Result<Vec<i64>> {
+    Ok(watched_series(sql, source_ids)?
+        .into_iter()
+        .filter(|(_, next, _)| next.finished)
+        .filter_map(|(channel, _, _)| channel.id)
+        .collect())
 }
 
 /// En dessous, un film est « à peine commencé » : ni Continue Watching ni History.
@@ -693,12 +805,13 @@ fn continue_watching_on(sql: &rusqlite::Connection, filters: &Filters) -> Result
     let mut params: Vec<&dyn rusqlite::ToSql> = Vec::new();
     params.extend(to_to_sql(&filters.source_ids));
     params.extend(to_to_sql(&media_types));
-    let rows: Vec<(Channel, f64)> = sql
+    let rows: Vec<(Channel, i64)> = sql
         .prepare(&format!(
             r#"
-            SELECT c.*, wp.position_sec / wp.duration_sec AS ratio
+            SELECT c.*, wp.position_sec / wp.duration_sec AS ratio, wp.updated_at AS activity
             FROM watch_progress wp JOIN channels c ON c.id = wp.channel_id
             WHERE c.source_id IN ({}) AND c.media_type IN ({})
+            AND c.series_id IS NULL AND c.episode_num IS NULL
             AND c.hidden = 0 AND c.url IS NOT NULL
             AND wp.duration_sec > 0 AND wp.position_sec >= {}
             AND wp.position_sec < wp.duration_sec * {}
@@ -710,17 +823,32 @@ fn continue_watching_on(sql: &rusqlite::Connection, filters: &Filters) -> Result
             MIN_CONTINUE_SEC,
             crate::mpv::FINISHED_RATIO
         ))?
-        .query_map(params_from_iter(params), |r| Ok((row_to_channel(r)?, r.get("ratio")?)))?
+        .query_map(params_from_iter(params), |r| {
+            let mut channel = row_to_channel(r)?;
+            channel.watch_ratio = Some(r.get("ratio")?);
+            Ok((channel, r.get::<_, Option<i64>>("activity")?.unwrap_or(0)))
+        })?
         .filter_map(Result::ok)
         .collect();
+    let mut rows = rows;
+    // Séries commencées et non terminées : une carte par série, sur l'épisode
+    // à reprendre (« S1 · E3 »).
+    if media_types.contains(&media_type::SERIE) {
+        for (mut channel, next, label) in watched_series(sql, &filters.source_ids)? {
+            if !next.started || next.finished || channel.hidden == Some(true) {
+                continue;
+            }
+            channel.watch_ratio = next.ratio;
+            channel.progress_label = label;
+            rows.push((channel, next.last_activity.unwrap_or(0)));
+        }
+        rows.sort_by(|a, b| b.1.cmp(&a.1));
+    }
     let mut seen_groups = std::collections::HashSet::new();
     let mut channels: Vec<Channel> = rows
         .into_iter()
-        .filter(|(c, _)| c.variant_group.map_or(true, |g| seen_groups.insert(g)))
-        .map(|(mut c, ratio)| {
-            c.watch_ratio = Some(ratio);
-            c
-        })
+        .map(|(c, _)| c)
+        .filter(|c| c.variant_group.map_or(true, |g| seen_groups.insert(g)))
         .take(PAGE_SIZE as usize)
         .collect();
     fill_variant_counts(sql, &mut channels)?;
@@ -758,6 +886,10 @@ fn search_channels(sql: &rusqlite::Connection, filters: Filters) -> Result<Vec<C
     if filters.view_type == view_type::FAVORITES {
         sql_query += "\nAND favorite = 1";
     }
+    let is_watch_later = filters.view_type == view_type::WATCH_LATER;
+    if is_watch_later {
+        sql_query += "\nAND watch_later IS NOT NULL";
+    }
     if let Some(ref condition) = language_main {
         sql_query += condition;
     }
@@ -770,11 +902,16 @@ fn search_channels(sql: &rusqlite::Connection, filters: Filters) -> Result<Vec<C
         sort_type::ALPHABETICAL_DESC => "DESC",
         _ => "ASC",
     };
+    // Vrais films et séries : seulement ceux terminés (les autres sont dans
+    // Continue Watching ou à peine commencés). Épisodes : via leur série.
+    let finished_series = if filters.view_type == view_type::HISTORY {
+        finished_series_ids(sql, &filters.source_ids)?
+    } else {
+        Vec::new()
+    };
     if filters.view_type == view_type::HISTORY {
         sql_query += "\nAND last_watched IS NOT NULL";
-        // Vrais films : seulement ceux terminés (les autres sont dans Continue
-        // Watching ou à peine commencés). Live et épisodes : pas de progression.
-        sql_query += &history_finished_condition("c");
+        sql_query += &history_finished_condition("c", &finished_series);
     }
     // Une seule carte par film (versions regroupées par `compute_variant_groups`).
     // - Vue complète sans recherche : le représentant est le premier canal du
@@ -794,6 +931,7 @@ fn search_channels(sql: &rusqlite::Connection, filters: Filters) -> Result<Vec<C
         && filters.group_id.is_none()
         && !language_filtered
         && filters.view_type != view_type::FAVORITES
+        && !is_watch_later
         && !is_history;
     if full_listing {
         sql_query += "\nAND (variant_group IS NULL OR variant_group = id)";
@@ -807,6 +945,9 @@ fn search_channels(sql: &rusqlite::Connection, filters: Filters) -> Result<Vec<C
         if filters.view_type == view_type::FAVORITES {
             sibling += " AND v.favorite = 1";
         }
+        if is_watch_later {
+            sibling += " AND v.watch_later IS NOT NULL";
+        }
         if filters.group_id.is_some() {
             sibling += " AND v.group_id = ?";
             dedupe_group = true;
@@ -815,7 +956,7 @@ fn search_channels(sql: &rusqlite::Connection, filters: Filters) -> Result<Vec<C
             sibling += condition;
         }
         if is_history {
-            sibling += &history_finished_condition("v");
+            sibling += &history_finished_condition("v", &finished_series);
             sibling += " AND v.last_watched IS NOT NULL AND (v.last_watched > c.last_watched \
                          OR (v.last_watched = c.last_watched AND v.id < c.id))";
         } else {
@@ -827,6 +968,9 @@ fn search_channels(sql: &rusqlite::Connection, filters: Filters) -> Result<Vec<C
     }
     if is_history {
         sql_query += "\nORDER BY last_watched DESC";
+    } else if is_watch_later {
+        // Du plus récemment ajouté au plus ancien.
+        sql_query += "\nORDER BY watch_later DESC, id";
     } else if filters.sort != sort_type::PROVIDER {
         sql_query += &format!("\nORDER BY name {}", order);
     } else {
@@ -1368,6 +1512,8 @@ fn row_to_group(row: &Row) -> std::result::Result<Channel, rusqlite::Error> {
         variant_label: None,
         display_name: None,
         watch_ratio: None,
+        progress_label: None,
+        watch_later: false,
     };
     let mut channel = channel;
     // Catégories : « [FR] RECEMENT AJOUTER » → « Recement Ajouter ».
@@ -1398,6 +1544,8 @@ fn row_to_channel(row: &Row) -> std::result::Result<Channel, rusqlite::Error> {
         variant_label: None,
         display_name: None,
         watch_ratio: None,
+        progress_label: None,
+        watch_later: row.get::<_, Option<i64>>("watch_later").ok().flatten().is_some(),
     };
     let mut channel = channel;
     // Films et séries : titre lisible pour les cartes (« FR| Jumanji 4K » → « Jumanji »).
@@ -1466,6 +1614,10 @@ pub fn delete_source(id: i64) -> Result<()> {
         params![id],
     )?;
     sql.execute(
+        "DELETE FROM episode_watch_archive WHERE source_id = ?",
+        params![id],
+    )?;
+    sql.execute(
         r#"
         DELETE FROM groups
         WHERE source_id = ?;
@@ -1529,6 +1681,49 @@ pub fn favorite_channel(channel_id: i64, favorite: bool) -> Result<()> {
         OR variant_group = (SELECT variant_group FROM channels WHERE id = ?2)
     "#,
         params![favorite, channel_id],
+    )?;
+    Ok(())
+}
+
+/// Ajoute (ou retire) le canal et toutes ses versions de « Watch Later ».
+pub fn set_watch_later(channel_id: i64, watch_later: bool) -> Result<()> {
+    let sql = get_conn()?;
+    sql.execute(
+        r#"
+        UPDATE channels
+        SET watch_later = CASE WHEN ?1 THEN COALESCE(watch_later, strftime('%s', 'now')) END
+        WHERE id = ?2
+        OR variant_group = (SELECT variant_group FROM channels WHERE id = ?2)
+    "#,
+        params![watch_later, channel_id],
+    )?;
+    Ok(())
+}
+
+/// Lecture commencée (le titre entre dans Continue Watching) : il quitte
+/// « Watch Later », avec ses versions. Pour un épisode, c'est la série (et ses
+/// versions par langue) qui quitte la liste.
+fn clear_watch_later_on(sql: &rusqlite::Connection, channel_id: i64) -> Result<()> {
+    sql.execute(
+        &format!(
+            r#"
+        UPDATE channels
+        SET watch_later = NULL
+        WHERE watch_later IS NOT NULL
+        AND ({VARIANTS_OF} OR id IN (
+            SELECT s.id FROM channels s, channels e
+            WHERE e.id = ?1 AND e.series_id IS NOT NULL
+            AND s.source_id = e.source_id AND s.media_type = ?2
+            AND s.url = CAST(e.series_id AS TEXT)
+        ) OR variant_group IN (
+            SELECT s.variant_group FROM channels s, channels e
+            WHERE e.id = ?1 AND e.series_id IS NOT NULL
+            AND s.source_id = e.source_id AND s.media_type = ?2
+            AND s.url = CAST(e.series_id AS TEXT) AND s.variant_group IS NOT NULL
+        ))
+    "#
+        ),
+        params![channel_id, media_type::SERIE],
     )?;
     Ok(())
 }
@@ -1954,6 +2149,8 @@ fn row_to_custom_channel(row: &Row) -> Result<CustomChannel, rusqlite::Error> {
             variant_label: None,
             display_name: None,
             watch_ratio: None,
+            progress_label: None,
+            watch_later: false,
         },
         headers: Some(ChannelHttpHeaders {
             http_origin: row.get("http_origin")?,
@@ -2039,6 +2236,7 @@ pub fn update_source(source: Source) -> Result<()> {
 /// Sans cette étape, elles s'attacheraient à un autre film, car SQLite réutilise
 /// les ids libérés.
 pub fn wipe(tx: &Transaction, id: i64) -> Result<()> {
+    archive_episode_watch_data(tx, id)?;
     stash_movie_data(tx, id)?;
     delete_movie_data_by_source(tx, id)?;
     delete_seasons_by_source(tx, id)?;
@@ -2106,9 +2304,9 @@ pub fn get_preserve(tx: &Transaction, source_id: i64) -> Result<Vec<ChannelPrese
     let mut channels: Vec<ChannelPreserve> = tx
         .prepare(
             r#"
-              SELECT name, favorite, last_watched, hidden
+              SELECT name, favorite, last_watched, hidden, watch_later
               FROM channels
-              WHERE (favorite = 1 OR last_watched IS NOT NULL OR hidden = 1)
+              WHERE (favorite = 1 OR last_watched IS NOT NULL OR hidden = 1 OR watch_later IS NOT NULL)
               AND series_id IS NULL
               AND source_id = ?
             "#,
@@ -2141,6 +2339,7 @@ fn row_to_channel_preserve(row: &Row) -> Result<ChannelPreserve, rusqlite::Error
         last_watched: row.get("last_watched")?,
         hidden: row.get("hidden")?,
         is_group: false,
+        watch_later: row.get("watch_later")?,
     })
 }
 
@@ -2151,6 +2350,7 @@ fn row_to_group_preserve(row: &Row) -> Result<ChannelPreserve, rusqlite::Error> 
         favorite: false,
         last_watched: None,
         is_group: true,
+        watch_later: None,
     })
 }
 
@@ -2174,7 +2374,7 @@ pub fn restore_preserve(
             tx.execute(
                 r#"
                   UPDATE channels
-                  SET favorite = ?, last_watched = ?, hidden = ?
+                  SET favorite = ?, last_watched = ?, hidden = ?, watch_later = ?
                   WHERE name = ?
                   AND source_id = ?
                 "#,
@@ -2182,6 +2382,7 @@ pub fn restore_preserve(
                     item.favorite,
                     item.last_watched,
                     item.hidden,
+                    item.watch_later,
                     item.name,
                     source_id
                 ],
@@ -2196,8 +2397,16 @@ pub fn analyze(tx: &Transaction) -> Result<()> {
     Ok(())
 }
 
+/// Date de dernier visionnage. Pour un épisode, la série est datée aussi (sa
+/// carte représente ses épisodes dans History). Seuls les 36 derniers titres
+/// hors épisodes sont gardés : l'historique des épisodes sert à savoir où en
+/// est chaque série et n'est pas plafonné.
 pub fn add_last_watched(id: i64) -> Result<()> {
     let sql = get_conn()?;
+    add_last_watched_on(&sql, id)
+}
+
+fn add_last_watched_on(sql: &rusqlite::Connection, id: i64) -> Result<()> {
     sql.execute(
         r#"
           UPDATE channels
@@ -2208,13 +2417,27 @@ pub fn add_last_watched(id: i64) -> Result<()> {
     )?;
     sql.execute(
         r#"
+          UPDATE channels
+          SET last_watched = strftime('%s', 'now')
+          WHERE media_type = ?2
+          AND (source_id, url) IN (
+              SELECT source_id, CAST(series_id AS TEXT) FROM channels
+              WHERE id = ?1 AND series_id IS NOT NULL
+          )
+        "#,
+        params![id, media_type::SERIE],
+    )?;
+    sql.execute(
+        r#"
 		  UPDATE channels
           SET last_watched = NULL
           WHERE last_watched IS NOT NULL
+          AND series_id IS NULL
 		  AND id NOT IN (
 				SELECT id
 				FROM channels
 				WHERE last_watched IS NOT NULL
+				AND series_id IS NULL
 				ORDER BY last_watched DESC
 				LIMIT 36
 		  )
@@ -2241,9 +2464,63 @@ pub fn clear_history() -> Result<()> {
 /// Contrairement à `search`, pas de pagination : une saison d'anime dépasse
 /// souvent `PAGE_SIZE`. Les saisons sans épisode visible sont omises ;
 /// « Uncategorized » (`NO_SEASON_NUMBER`, négatif) passe en dernier.
-pub fn get_series_episodes(series_id: u64, source_id: i64) -> Result<Vec<SeriesSeason>> {
+pub fn get_series_episodes(series_id: u64, source_id: i64) -> Result<SeriesEpisodes> {
     let sql = get_conn()?;
-    series_episodes(&sql, series_id, source_id)
+    let state = series_state(&sql, series_id, source_id)?;
+    Ok(SeriesEpisodes {
+        seasons: state.seasons,
+        progress: state.progress,
+        next: state.next,
+    })
+}
+
+struct SeriesState {
+    seasons: Vec<SeriesSeason>,
+    progress: Vec<EpisodeProgress>,
+    next: crate::types::SeriesNext,
+    /// « S1 · E3 » pour l'épisode `next`.
+    label: Option<String>,
+}
+
+/// Saisons, progression des épisodes et épisode à proposer pour une série.
+fn series_state(sql: &rusqlite::Connection, series_id: u64, source_id: i64) -> Result<SeriesState> {
+    let seasons = series_episodes(sql, series_id, source_id)?;
+    let progress: Vec<EpisodeProgress> = sql
+        .prepare(
+            r#"
+            SELECT c.id, c.last_watched, wp.position_sec, wp.duration_sec, wp.updated_at
+            FROM channels c LEFT JOIN watch_progress wp ON wp.channel_id = c.id
+            WHERE c.series_id = ? AND c.source_id = ?
+            AND (c.last_watched IS NOT NULL OR wp.channel_id IS NOT NULL)
+            "#,
+        )?
+        .query_map(params![series_id, source_id], |r| {
+            Ok(EpisodeProgress {
+                channel_id: r.get(0)?,
+                last_watched: r.get(1)?,
+                position_sec: r.get(2)?,
+                duration_sec: r.get(3)?,
+                updated_at: r.get(4)?,
+            })
+        })?
+        .filter_map(Result::ok)
+        .collect();
+    let ordered: Vec<i64> = seasons
+        .iter()
+        .flat_map(|s| s.episodes.iter().filter_map(|e| e.id))
+        .collect();
+    let next = crate::series::next_episode(&ordered, &progress);
+    let label = next.channel_id.and_then(|id| {
+        seasons.iter().find_map(|season| {
+            let index = season.episodes.iter().position(|e| e.id == Some(id))?;
+            Some(crate::series::episode_label(
+                season.season_number,
+                season.episodes[index].episode_num,
+                index,
+            ))
+        })
+    });
+    Ok(SeriesState { seasons, progress, next, label })
 }
 
 fn series_episodes(
@@ -2291,19 +2568,21 @@ fn series_episodes(
     Ok(seasons)
 }
 
-pub fn find_all_episodes_after(channel: &Channel) -> Result<Vec<String>> {
+/// Épisodes suivants de la saison (id, url), dans l'ordre : la playlist mpv.
+pub fn find_all_episodes_after(channel: &Channel) -> Result<Vec<(i64, String)>> {
     let sql = get_conn()?;
     Ok(sql
         .prepare(
             r#"
-        SELECT url FROM channels
+        SELECT id, url FROM channels
         WHERE season_id = ?
         AND episode_num > ?
+        AND url IS NOT NULL
         ORDER BY episode_num
       "#,
         )?
         .query_map(params![channel.season_id, channel.episode_num], |row| {
-            row.get::<_, String>(0)
+            Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
         })?
         .filter_map(Result::ok)
         .collect())
@@ -2471,6 +2750,92 @@ pub fn upsert_watch_progress(
         "#,
         params![channel_id, position_sec, duration_sec, updated_at],
     )?;
+    // Même seuil que Continue Watching : le titre passe d'une liste à l'autre.
+    if position_sec >= MIN_CONTINUE_SEC {
+        clear_watch_later_on(&sql, channel_id)?;
+    }
+    Ok(())
+}
+
+/// Lancement d'un épisode : ligne de progression à 0 si aucune n'existe, pour
+/// distinguer « lancé à peine » de « vu avant le suivi des épisodes »
+/// (`series::next_episode`).
+pub fn mark_episode_started(channel_id: i64, updated_at: i64) -> Result<()> {
+    let sql = get_conn()?;
+    sql.execute(
+        r#"
+        INSERT INTO watch_progress (channel_id, position_sec, duration_sec, updated_at)
+        VALUES (?1, 0, 0, ?2)
+        ON CONFLICT(channel_id) DO UPDATE SET updated_at = ?2
+        "#,
+        params![channel_id, updated_at],
+    )?;
+    add_last_watched_on(&sql, channel_id)?;
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------
+// Historique des épisodes à travers un refresh de source
+// ---------------------------------------------------------------------------
+
+/// Archive l'historique des épisodes de la source (par URL, stable) avant que
+/// `wipe` ne les supprime.
+fn archive_episode_watch_data(tx: &Transaction, source_id: i64) -> Result<()> {
+    tx.execute(
+        r#"
+        INSERT OR REPLACE INTO episode_watch_archive
+          (source_id, series_id, url, last_watched, position_sec, duration_sec, updated_at)
+        SELECT c.source_id, c.series_id, c.url, c.last_watched,
+               wp.position_sec, wp.duration_sec, wp.updated_at
+        FROM channels c LEFT JOIN watch_progress wp ON wp.channel_id = c.id
+        WHERE c.source_id = ? AND c.series_id IS NOT NULL AND c.url IS NOT NULL
+        AND (c.last_watched IS NOT NULL OR wp.channel_id IS NOT NULL)
+        "#,
+        params![source_id],
+    )?;
+    Ok(())
+}
+
+/// Séries de la source dont l'historique attend la réimportation des épisodes.
+pub fn archived_series_ids(source_id: i64) -> Result<Vec<u64>> {
+    let sql = get_conn()?;
+    Ok(sql
+        .prepare("SELECT DISTINCT series_id FROM episode_watch_archive WHERE source_id = ?")?
+        .query_map(params![source_id], |r| r.get(0))?
+        .filter_map(Result::ok)
+        .collect())
+}
+
+/// Rattache l'historique archivé aux épisodes réimportés d'une série, puis
+/// vide l'archive de cette série (épisodes disparus chez le fournisseur : perdus).
+pub fn restore_episode_watch_data(tx: &Transaction, source_id: i64, series_id: u64) -> Result<()> {
+    tx.execute(
+        r#"
+        UPDATE channels SET last_watched = (
+            SELECT a.last_watched FROM episode_watch_archive a
+            WHERE a.source_id = channels.source_id AND a.url = channels.url
+        )
+        WHERE source_id = ?1 AND series_id = ?2 AND url IN (
+            SELECT url FROM episode_watch_archive
+            WHERE source_id = ?1 AND series_id = ?2 AND last_watched IS NOT NULL
+        )
+        "#,
+        params![source_id, series_id],
+    )?;
+    tx.execute(
+        r#"
+        INSERT OR REPLACE INTO watch_progress (channel_id, position_sec, duration_sec, updated_at)
+        SELECT c.id, a.position_sec, a.duration_sec, a.updated_at
+        FROM episode_watch_archive a
+        JOIN channels c ON c.source_id = a.source_id AND c.url = a.url AND c.series_id = a.series_id
+        WHERE a.source_id = ?1 AND a.series_id = ?2 AND a.position_sec IS NOT NULL
+        "#,
+        params![source_id, series_id],
+    )?;
+    tx.execute(
+        "DELETE FROM episode_watch_archive WHERE source_id = ? AND series_id = ?",
+        params![source_id, series_id],
+    )?;
     Ok(())
 }
 
@@ -2593,7 +2958,12 @@ mod tests_movie_data {
         conn.execute_batch(
             r#"
             CREATE TABLE channels (id INTEGER PRIMARY KEY, name TEXT, source_id INTEGER,
-              media_type INTEGER, stream_id INTEGER, episode_num INTEGER, url TEXT);
+              media_type INTEGER, stream_id INTEGER, episode_num INTEGER, url TEXT,
+              series_id INTEGER, last_watched INTEGER);
+            CREATE TABLE episode_watch_archive (source_id INTEGER NOT NULL,
+              series_id INTEGER NOT NULL, url TEXT NOT NULL, last_watched INTEGER,
+              position_sec REAL, duration_sec REAL, updated_at INTEGER,
+              PRIMARY KEY (source_id, url));
             CREATE TABLE groups (id INTEGER PRIMARY KEY, source_id INTEGER);
             CREATE TABLE seasons (id INTEGER PRIMARY KEY, source_id INTEGER);
             CREATE TABLE movie_metadata (channel_id INTEGER PRIMARY KEY, source TEXT,
@@ -2689,6 +3059,49 @@ mod tests_movie_data {
     }
 
     #[test]
+    fn episode_history_survives_a_refresh() {
+        let mut conn = setup();
+        let tx = conn.transaction().unwrap();
+        tx.execute(
+            "INSERT INTO channels (name, source_id, media_type, url, series_id, episode_num, last_watched) \
+             VALUES ('E1', 1, ?, 'http://ep/1', 42, 1, 100), ('E2', 1, ?, 'http://ep/2', 42, 2, NULL)",
+            params![media_type::MOVIE, media_type::MOVIE],
+        )
+        .unwrap();
+        tx.execute("INSERT INTO watch_progress VALUES (1, 600.0, 3000.0, 100)", []).unwrap();
+
+        // Refresh : les épisodes disparaissent, leur historique est archivé.
+        wipe(&tx, 1).unwrap();
+        let archived: i64 = tx
+            .query_row("SELECT COUNT(*) FROM episode_watch_archive", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(archived, 1);
+
+        // Réimportation (ordre et ids différents), puis rattachement par URL.
+        tx.execute(
+            "INSERT INTO channels (name, source_id, media_type, url, series_id, episode_num) \
+             VALUES ('E2', 1, ?, 'http://ep/2', 42, 2), ('E1', 1, ?, 'http://ep/1', 42, 1)",
+            params![media_type::MOVIE, media_type::MOVIE],
+        )
+        .unwrap();
+        restore_episode_watch_data(&tx, 1, 42).unwrap();
+        tx.commit().unwrap();
+
+        let (id, last_watched): (i64, Option<i64>) = conn
+            .query_row("SELECT id, last_watched FROM channels WHERE name = 'E1'", [], |r| Ok((r.get(0)?, r.get(1)?)))
+            .unwrap();
+        assert_eq!(last_watched, Some(100));
+        let position: f64 = conn
+            .query_row("SELECT position_sec FROM watch_progress WHERE channel_id = ?", params![id], |r| r.get(0))
+            .unwrap();
+        assert_eq!(position, 600.0);
+        let left: i64 = conn
+            .query_row("SELECT COUNT(*) FROM episode_watch_archive", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(left, 0);
+    }
+
+    #[test]
     fn data_of_movies_gone_after_refresh_is_dropped() {
         let mut conn = setup();
         let tx = conn.transaction().unwrap();
@@ -2719,7 +3132,7 @@ mod tests_variants {
               media_type INTEGER, source_id INTEGER, favorite INTEGER DEFAULT 0,
               series_id INTEGER, group_id INTEGER, stream_id INTEGER, last_watched INTEGER,
               tv_archive INTEGER, season_id INTEGER, episode_num INTEGER,
-              hidden INTEGER DEFAULT 0, variant_group INTEGER);
+              hidden INTEGER DEFAULT 0, variant_group INTEGER, watch_later INTEGER);
             CREATE TABLE groups (id INTEGER PRIMARY KEY, name TEXT, image TEXT,
               source_id INTEGER, media_type INTEGER, hidden INTEGER DEFAULT 0);
             INSERT INTO groups (id, name, source_id) VALUES (10, '[EN] MOVIES', 1), (20, '[FR] FILMS', 1);
@@ -2787,6 +3200,38 @@ mod tests_variants {
     }
 
     #[test]
+    fn watch_later_lists_one_card_and_clears_once_started() {
+        let conn = setup();
+        // Jumanji (toutes versions), Heat, la série « Jumanji » (EN + IT).
+        conn.execute_batch(
+            "UPDATE channels SET watch_later = 100 WHERE variant_group = 1;
+             UPDATE channels SET watch_later = 200 WHERE id = 4;
+             UPDATE channels SET watch_later = 300 WHERE media_type = 2;
+             UPDATE channels SET series_id = 42, episode_num = 1 WHERE id = 5;",
+        )
+        .unwrap();
+        let list = search_channels(&conn, filters("", view_type::WATCH_LATER, None)).unwrap();
+        assert_eq!(names(&list), ["FR| Heat", "Jumanji 4K [MULTI-SUB]"]);
+        assert!(list.iter().all(|c| c.watch_later));
+
+        // Une version commencée retire tout le film ; Heat reste.
+        clear_watch_later_on(&conn, 2).unwrap();
+        let list = search_channels(&conn, filters("", view_type::WATCH_LATER, None)).unwrap();
+        assert_eq!(names(&list), ["FR| Heat"]);
+
+        // Un épisode commencé retire la série (et sa version IT), pas Heat.
+        clear_watch_later_on(&conn, 5).unwrap();
+        let remaining: Vec<i64> = conn
+            .prepare("SELECT id FROM channels WHERE watch_later IS NOT NULL ORDER BY id")
+            .unwrap()
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .map(Result::unwrap)
+            .collect();
+        assert_eq!(remaining, [4]);
+    }
+
+    #[test]
     fn groups_versions_but_not_episodes_or_generic_images() {
         let conn = setup();
         let groups: Vec<(i64, Option<i64>)> = conn
@@ -2819,7 +3264,8 @@ mod tests_variants {
     fn continue_watching_and_history_split_by_progress() {
         let conn = setup();
         // Jumanji : version 2 terminée, version 1 à peine commencée (plus récente).
-        // Heat (4) en cours. Épisode (5) vu : pas de progression, reste en History.
+        // Heat (4) en cours. Épisode (5) vu : jamais dans History (sa série le
+        // représente, et elle n'existe pas ici).
         conn.execute_batch(
             r#"
             UPDATE channels SET last_watched = 100 WHERE id = 2;
@@ -2834,7 +3280,42 @@ mod tests_variants {
         assert_eq!(names(&continuing), vec!["FR| Heat"]);
         assert_eq!(continuing[0].watch_ratio, Some(0.15));
         let history = search_channels(&conn, filters("", view_type::HISTORY, None)).unwrap();
-        assert_eq!(names(&history), vec!["EN| Jumanji", "EN| Show S01 E01"]);
+        assert_eq!(names(&history), vec!["EN| Jumanji"]);
+    }
+
+    #[test]
+    fn series_progress_drives_continue_watching_and_history() {
+        let conn = setup();
+        conn.execute_batch(
+            r#"
+            CREATE TABLE seasons (id INTEGER PRIMARY KEY, name TEXT, season_number INTEGER,
+              series_id INTEGER, source_id INTEGER, image TEXT);
+            INSERT INTO seasons VALUES (100, 'Season 1', 1, 42, 1, NULL);
+            INSERT INTO channels (id, name, url, media_type, source_id, series_id, season_id, episode_num, last_watched) VALUES
+              (501, 'Show S01E01', 'http://ep/1', 1, 1, 42, 100, 1, 100),
+              (502, 'Show S01E02', 'http://ep/2', 1, 1, 42, 100, 2, 200);
+            INSERT INTO watch_progress VALUES (501, 3000, 3000, 100), (502, 600, 3000, 200);
+            UPDATE channels SET last_watched = 200 WHERE name = 'EN| Jumanji' AND media_type = 2;
+            "#,
+        )
+        .unwrap();
+        let mut with_series = filters("", view_type::ALL, None);
+        with_series.media_types = Some(vec![media_type::MOVIE, media_type::SERIE]);
+        let mut history_filters = with_series.clone();
+        history_filters.view_type = view_type::HISTORY;
+
+        // E1 terminé, E2 en cours : la série est dans Continue Watching, sur E2.
+        let continuing = continue_watching_on(&conn, &with_series).unwrap();
+        assert_eq!(names(&continuing), vec!["EN| Jumanji"]);
+        assert_eq!(continuing[0].progress_label.as_deref(), Some("S1 · E2"));
+        assert_eq!(continuing[0].watch_ratio, Some(0.2));
+        assert!(search_channels(&conn, history_filters.clone()).unwrap().is_empty());
+
+        // E2 (dernier) terminé : la série passe dans History.
+        conn.execute("UPDATE watch_progress SET position_sec = 3000, updated_at = 300 WHERE channel_id = 502", [])
+            .unwrap();
+        assert!(continue_watching_on(&conn, &with_series).unwrap().is_empty());
+        assert_eq!(names(&search_channels(&conn, history_filters).unwrap()), vec!["EN| Jumanji"]);
     }
 
     #[test]

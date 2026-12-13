@@ -8,7 +8,7 @@ use tauri::{AppHandle, Manager, State};
 use tokio::sync::Mutex;
 use types::{
     AppState, Channel, CustomChannel, CustomChannelExtraData, EPG, EPGNotify, Filters, Group,
-    IdName, MovieMetadata, NetworkInfo, SeriesSeason, Settings, Source, WatchProgress,
+    IdName, MovieMetadata, NetworkInfo, SeriesEpisodes, Settings, Source, WatchProgress,
 };
 #[cfg(any(target_os = "macos", target_os = "windows"))]
 use {
@@ -32,6 +32,7 @@ pub mod settings;
 pub mod share;
 pub mod sort_type;
 pub mod source_type;
+pub mod series;
 pub mod sql;
 pub mod types;
 pub mod utils;
@@ -70,6 +71,8 @@ pub fn run() {
             refresh_source,
             favorite_channel,
             unfavorite_channel,
+            add_to_watch_later,
+            remove_from_watch_later,
             source_name_exists,
             get_sources,
             delete_source,
@@ -297,6 +300,16 @@ fn favorite_channel(channel_id: i64) -> Result<(), String> {
 #[tauri::command(async)]
 fn unfavorite_channel(channel_id: i64) -> Result<(), String> {
     sql::favorite_channel(channel_id, false).map_err(map_err_frontend)
+}
+
+#[tauri::command(async)]
+fn add_to_watch_later(channel_id: i64) -> Result<(), String> {
+    sql::set_watch_later(channel_id, true).map_err(map_err_frontend)
+}
+
+#[tauri::command(async)]
+fn remove_from_watch_later(channel_id: i64) -> Result<(), String> {
+    sql::set_watch_later(channel_id, false).map_err(map_err_frontend)
 }
 
 #[tauri::command(async)]
@@ -619,7 +632,7 @@ async fn get_movie_metadata(
 /// Saisons et épisodes d'une série Xtream (fiche série). Les épisodes sont
 /// d'abord récupérés chez le fournisseur s'ils ne sont pas encore en base.
 #[tauri::command]
-async fn get_series_episodes(channel_id: i64) -> Result<Vec<SeriesSeason>, String> {
+async fn get_series_episodes(channel_id: i64) -> Result<SeriesEpisodes, String> {
     xtream::get_series_episodes(channel_id)
         .await
         .map_err(map_err_frontend)

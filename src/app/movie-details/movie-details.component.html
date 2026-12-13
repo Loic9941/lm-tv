@@ -77,8 +77,22 @@
         <!-- Actions : Lecture (primaire), Favori, Rafraîchir.
              Série : « Episodes » remplace Play/Resume/Restart. -->
         <div class="movie-actions">
-          <button id="episodesButton" class="btn btn-primary btn-lg play-button" *ngIf="isSeries"
-            (click)="openEpisodes()" autofocus>
+          <!-- Série : reprise / épisode suivant (calculé par le backend), puis
+               accès à la liste des épisodes. -->
+          <button id="playNextButton" class="btn btn-primary btn-lg play-button" *ngIf="isSeries"
+            (click)="playNext()" [disabled]="!nextEpisode" autofocus>
+            <svg *ngIf="playingEpisodeId != null" fill="currentColor" viewBox="0 0 24 24" class="action-icon">
+              <title>stop</title>
+              <path d="M18,18H6V6H18V18Z" />
+            </svg>
+            <svg *ngIf="playingEpisodeId == null" fill="currentColor" viewBox="0 0 24 24" class="action-icon">
+              <title>play</title>
+              <path d="M8,5.14V19.14L19,12.14L8,5.14Z" />
+            </svg>
+            <span>{{ playingEpisodeId != null ? "Stop" : nextLabel }}</span>
+          </button>
+          <button id="episodesButton" class="btn btn-outline-secondary action-button" *ngIf="isSeries"
+            (click)="openEpisodes()">
             <svg fill="currentColor" viewBox="0 0 24 24" class="action-icon">
               <title>episodes</title>
               <path d="M3,5H21V7H3V5M3,11H21V13H3V11M3,17H21V19H3V17Z" />
@@ -128,6 +142,20 @@
             </svg>
             <span>{{ channel?.favorite ? "Unfavorite" : "Favorite" }}</span>
           </button>
+          <button class="btn btn-outline-secondary action-button" (click)="toggleWatchLater()"
+            [ngbTooltip]="channel?.watch_later ? 'Remove from Watch Later' : 'Add to Watch Later'"
+            [attr.aria-pressed]="!!channel?.watch_later">
+            <svg *ngIf="!channel?.watch_later" fill="currentColor" viewBox="0 0 24 24" class="action-icon">
+              <title>watch later</title>
+              <path
+                d="M12,20A8,8 0 0,0 20,12A8,8 0 0,0 12,4A8,8 0 0,0 4,12A8,8 0 0,0 12,20M12,2A10,10 0 0,1 22,12A10,10 0 0,1 12,22C6.47,22 2,17.5 2,12A10,10 0 0,1 12,2M12.5,7V12.25L17,14.92L16.25,16.15L11,13V7H12.5Z" />
+            </svg>
+            <svg *ngIf="channel?.watch_later" fill="currentColor" viewBox="0 0 24 24" class="action-icon">
+              <title>in watch later</title>
+              <path d="M21,7L9,19L3.5,13.5L4.91,12.09L9,16.17L19.59,5.59L21,7Z" />
+            </svg>
+            <span>{{ channel?.watch_later ? "In Watch Later" : "Watch later" }}</span>
+          </button>
           <button class="btn btn-outline-secondary action-button" (click)="refreshMetadata()"
             [disabled]="loading" ngbTooltip="Fetch metadata again, bypassing the cache">
             <svg fill="currentColor" viewBox="0 0 24 24" class="action-icon" [class.spinning]="loading">
@@ -145,7 +173,7 @@
           <div class="progress-track">
             <div class="progress-fill" [style.width.%]="progressPercent"></div>
           </div>
-          <span class="progress-label">{{ progressPercent }}%</span>
+          <span class="progress-label">{{ progressTimeText }}</span>
         </div>
       </div>
     </div>
@@ -208,6 +236,7 @@
       <ol class="episode-list" *ngIf="currentSeason">
         <li *ngFor="let episode of currentSeason.episodes; let i = index">
           <button type="button" class="episode" [id]="'episode-' + i" [class.playing]="playingEpisodeId == episode.id"
+            [class.current]="episode.id == next?.channel_id && !next?.finished" [class.watched]="isWatched(episode)"
             [disabled]="playingEpisodeId != null && playingEpisodeId != episode.id" [title]="episode.name ?? ''"
             (click)="playEpisode(episode)" (keydown)="onEpisodeKey($event, i)">
             <div class="episode-thumb">
@@ -218,10 +247,21 @@
                 <path *ngIf="playingEpisodeId == episode.id" d="M18,18H6V6H18V18Z" />
                 <path *ngIf="playingEpisodeId != episode.id" d="M8,5.14V19.14L19,12.14L8,5.14Z" />
               </svg>
+              <div class="episode-progress" *ngIf="episodeRatio(episode) as ratio">
+                <div class="episode-progress-fill" [style.width.%]="ratio * 100"></div>
+              </div>
             </div>
             <span class="episode-number">{{ episode.episode_num ?? i + 1 }}</span>
             <span class="episode-title">{{ episodeTitle(episode) }}</span>
             <span class="episode-state" *ngIf="playingEpisodeId == episode.id">Playing — click to stop</span>
+            <span class="episode-state" *ngIf="playingEpisodeId != episode.id && episode.id == next?.channel_id && !next?.finished">
+              {{ next?.position_sec != null ? "Resume" : "Up next" }}
+            </span>
+            <svg *ngIf="isWatched(episode) && playingEpisodeId != episode.id" class="episode-watched" fill="currentColor"
+              viewBox="0 0 24 24" aria-label="Watched">
+              <title>Watched</title>
+              <path d="M21,7L9,19L3.5,13.5L4.91,12.09L9,16.17L19.59,5.59L21,7Z" />
+            </svg>
           </button>
         </li>
       </ol>

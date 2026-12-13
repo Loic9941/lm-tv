@@ -34,7 +34,37 @@
   `memory.SeriesRefreshed` et `memory.HideChannels`. Le seul nœud de l'accueil est la
   catégorie.
 - Non fait : durée par épisode (`info.duration` n'est pas stocké : il faudrait une colonne
-  sur `channels`), progression par épisode.
+  sur `channels`).
+
+## Suivi des épisodes (2026-12-13)
+
+- **Lecture** (`mpv.rs`) : l'IPC de progression est actif pour les épisodes aussi. mpv
+  joue l'épisode puis les suivants de la saison ; `poll_watch_progress` lit
+  `playlist-pos` pour attribuer position/durée au bon épisode, et date chaque épisode
+  atteint (`sql::mark_episode_started` : ligne de progression à 0 si absente +
+  `last_watched` de l'épisode **et de la série**). Le frontend n'appelle plus
+  `add_last_watched` pour un épisode. Reprise : `--{ --start=X <url> --}` (seul le premier
+  fichier reprend ; `--no-resume-playback` reste pour la playlist).
+- **Où en est la série** (`series.rs`, `next_episode`) : épisode le plus récemment actif ;
+  en cours (≥ 60 s, < 95 %) → le reprendre ; à peine lancé → le relancer ; terminé →
+  le suivant, ou série terminée (`finished`) après le dernier. Un épisode vu avant ce
+  suivi (`last_watched` sans progression) compte comme terminé.
+- **Accueil** : Continue Watching ajoute une carte par série commencée et non terminée
+  (`watched_series`), avec `progress_label` « S1 · E3 » sous l'affiche et la barre de
+  l'épisode en cours ; tri commun avec les films par date d'activité. History : plus
+  d'épisodes ; une série n'y figure qu'une fois terminée (`history_finished_condition`).
+  Le plafond de 36 entrées de `add_last_watched` ne compte plus les épisodes.
+- **Fiche série** : bouton principal « Resume S1 · E3 » / « Play S1 · E4 » / « Watch
+  again S1 · E1 », bouton « Episodes » secondaire. La saison de l'épisode proposé est
+  sélectionnée à l'ouverture ; épisodes : barre de progression, ✓ si vus, « Resume » /
+  « Up next » sur l'épisode proposé. La liste est rechargée à la fermeture de mpv.
+- **Refresh de source** : `wipe` supprime les épisodes (réimportés seulement à
+  l'ouverture d'une série). Leur historique est archivé par URL dans
+  `episode_watch_archive` (migration n°17, qui date aussi les séries d'après leurs
+  épisodes déjà vus), puis `utils::refresh_source` réimporte les séries concernées
+  (`xtream::restore_watched_series`) et `insert_episodes` rattache l'archive.
+- Limites : URL d'épisode changée (identifiants du compte modifiés) = historique perdu ;
+  séries M3U non concernées (`M1`).
 > S'appuie sur la fiche film : [`../movie-details/README.md`](../movie-details/README.md).
 
 ## 0. Constat
@@ -135,7 +165,6 @@ en tableau), scoring sur des résultats `search/tv`, `restore_movie_data` pour u
 ### Hors périmètre (pistes)
 
 - Synopsis par épisode (`info.plot` des épisodes Xtream, `tv/{id}/season/{n}` TMDB).
-- Progression par épisode et « Continue Watching » pour les séries.
 - Séries M3U (dépend de `M1`).
 
 ## 3. Fichiers touchés

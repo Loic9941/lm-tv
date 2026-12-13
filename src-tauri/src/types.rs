@@ -50,6 +50,12 @@ pub struct Channel {
     /// Avancement 0..1 (rangée Continue Watching uniquement).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub watch_ratio: Option<f64>,
+    /// Séries de Continue Watching : épisode à reprendre (« S1 · E3 »).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub progress_label: Option<String>,
+    /// Dans la liste « Watch Later » (retiré automatiquement une fois commencé).
+    #[serde(default)]
+    pub watch_later: bool,
 }
 
 #[derive(Clone, PartialEq, Debug, Deserialize, Serialize, Default)]
@@ -60,6 +66,41 @@ pub struct Season {
     pub image: Option<String>,
     pub series_id: u64,
     pub source_id: i64,
+}
+
+/// Progression d'un épisode (fiche série) : position/durée suivies par mpv,
+/// `last_watched` posé au lancement.
+#[derive(Clone, PartialEq, Debug, Deserialize, Serialize, Default)]
+pub struct EpisodeProgress {
+    pub channel_id: i64,
+    pub position_sec: Option<f64>,
+    pub duration_sec: Option<f64>,
+    pub updated_at: Option<i64>,
+    pub last_watched: Option<i64>,
+}
+
+/// Épisode à proposer pour une série (voir `series::next_episode`).
+#[derive(Clone, PartialEq, Debug, Deserialize, Serialize, Default)]
+pub struct SeriesNext {
+    /// Épisode à lancer (`None` : série sans épisode).
+    pub channel_id: Option<i64>,
+    /// Position de reprise si l'épisode est en cours.
+    pub position_sec: Option<f64>,
+    /// Avancement 0..1 de l'épisode en cours.
+    pub ratio: Option<f64>,
+    /// Série réellement commencée (Continue Watching).
+    pub started: bool,
+    /// Dernier épisode terminé : la série passe dans History.
+    pub finished: bool,
+    pub last_activity: Option<i64>,
+}
+
+/// Réponse de `get_series_episodes` : saisons, progression et épisode à lancer.
+#[derive(Clone, PartialEq, Debug, Deserialize, Serialize)]
+pub struct SeriesEpisodes {
+    pub seasons: Vec<SeriesSeason>,
+    pub progress: Vec<EpisodeProgress>,
+    pub next: SeriesNext,
 }
 
 /// Une saison et ses épisodes, pour la fiche série (`get_series_episodes`).
@@ -340,4 +381,7 @@ pub struct ChannelPreserve {
     pub hidden: Option<bool>,
     #[serde(default)]
     pub is_group: bool,
+    /// Horodatage d'ajout à « Watch Later » (None = absent de la liste).
+    #[serde(default)]
+    pub watch_later: Option<i64>,
 }

@@ -8,7 +8,7 @@ import { ErrorService } from "../error.service";
 import { ToastrService } from "ngx-toastr";
 import { Subscription } from "rxjs";
 import { MediaType } from "../models/mediaType";
-import { SeriesSeason } from "../models/seriesSeason";
+import { EpisodeProgress, SeriesEpisodes, SeriesNext, SeriesSeason } from "../models/seriesSeason";
 
 /**
  * Page de détail d'un film (route `/movie/:id`) ou d'une série (`/series/:id`).
@@ -44,6 +44,10 @@ export class MovieDetailsComponent implements OnInit, OnDestroy {
   /** Séries : saisons et épisodes (`get_series_episodes`). */
   seasons: SeriesSeason[] = [];
   selectedSeason = 0;
+  /** Progression par épisode (id du canal → progression). */
+  episodeProgress = new Map<number, EpisodeProgress>();
+  /** Épisode à proposer (bouton principal), calculé par le backend. */
+  next?: SeriesNext;
   episodesLoading = false;
   episodesError?: string;
   /** Épisode en cours de lecture (mpv ouvert) : un seul à la fois. */
@@ -121,7 +125,11 @@ export class MovieDetailsComponent implements OnInit, OnDestroy {
    */
   selectVariant(variant: Channel): void {
     if (this.playing || this.playingEpisodeId != null || variant.id == this.channel?.id) return;
-    this.channel = { ...variant, favorite: this.channel?.favorite ?? variant.favorite };
+    this.channel = {
+      ...variant,
+      favorite: this.channel?.favorite ?? variant.favorite,
+      watch_later: this.channel?.watch_later ?? variant.watch_later,
+    };
     // Série : chaque langue a ses propres épisodes.
     if (this.isSeries) this.loadEpisodes();
   }
@@ -171,20 +179,28 @@ export class MovieDetailsComponent implements OnInit, OnDestroy {
    * Saisons et épisodes (non bloquant). Le backend récupère les épisodes chez
    * le fournisseur au premier appel, puis lit la base.
    */
-  async loadEpisodes(): Promise<void> {
+  async loadEpisodes(keepSeason = false): Promise<void> {
     const channelId = this.channel?.id;
     if (!channelId) return;
     this.episodesLoading = true;
     this.episodesError = undefined;
     try {
-      const seasons = (await invoke("get_series_episodes", { channelId })) as SeriesSeason[];
+      const result = (await invoke("get_series_episodes", { channelId })) as SeriesEpisodes;
       if (this.channel?.id != channelId) return; // version changée entre-temps
-      this.seasons = seasons;
-      this.selectedSeason = 0;
+      this.seasons = result.seasons;
+      this.next = result.next;
+      this.episodeProgress = new Map(result.progress.map((p) => [p.channel_id, p]));
+      // À l'ouverture : saison de l'épisode à reprendre.
+      if (!keepSeason || this.selectedSeason >= this.seasons.length) {
+        const index = this.seasons.findIndex((s) => s.episodes.some((e) => e.id == this.next?.channel_id));
+        this.selectedSeason = Math.max(index, 0);
+      }
     } catch (e) {
       console.error(e);
       if (this.channel?.id != channelId) return;
       this.seasons = [];
+      this.next = undefined;
+      this.episodeProgress.clear();
       this.episodesError = typeof e === "string" ? e : "Failed to load the episodes";
     } finally {
       if (this.channel?.id == channelId) this.episodesLoading = false;
@@ -200,6 +216,62 @@ export class MovieDetailsComponent implements OnInit, OnDestroy {
     this.selectedSeason = index;
   }
 
+  /** Épisode proposé par le bouton principal (dans les saisons chargées). */
+  get nextEpisode(): Channel | undefined {
+    const id = this.next?.channel_id;
+    if (id == null) return undefined;
+    for (const season of this.seasons) {
+      const episode = season.episodes.find((e) => e.id == id);
+      if (episode) return episode;
+    }
+    return undefined;
+  }
+
+  /** « S1 · E3 » (« E3 » pour « Uncategorized »). */
+  episodeLabel(episode: Channel): string {
+    const season = this.seasons.find((s) => s.episodes.some((e) => e.id == episode.id));
+    if (!season) return "";
+    const number = episode.episode_num ?? season.episodes.indexOf(episode) + 1;
+    return season.season_number < 0 ? `E${number}` : `S${season.season_number} · E${number}`;
+  }
+
+  /** Libellé du bouton principal d'une série. */
+  get nextLabel(): string {
+    const episode = this.nextEpisode;
+    if (!episode) return "Play";
+    if (this.next?.finished) return `Watch again ${this.episodeLabel(episode)}`;
+    const verb = this.next?.position_sec != null ? "Resume" : "Play";
+    return `${verb} ${this.episodeLabel(episode)}`;
+  }
+
+  /** Bouton principal : lance (ou reprend) l'épisode proposé ; Stop s'il joue. */
+  async playNext(): Promise<void> {
+    if (this.playingEpisodeId != null) {
+      const playing = this.seasons.flatMap((s) => s.episodes).find((e) => e.id == this.playingEpisodeId);
+      if (playing) await this.playEpisode(playing);
+      return;
+    }
+    const episode = this.nextEpisode;
+    if (!episode) return;
+    await this.playEpisode(episode, this.next?.finished ? undefined : this.next?.position_sec);
+  }
+
+  /** Avancement 0..1 d'un épisode en cours (barre sur la vignette). */
+  episodeRatio(episode: Channel): number | undefined {
+    const p = episode.id != null ? this.episodeProgress.get(episode.id) : undefined;
+    if (!p?.duration_sec || p.position_sec == null || p.position_sec <= 0) return undefined;
+    const ratio = p.position_sec / p.duration_sec;
+    return ratio >= 0.95 ? undefined : ratio;
+  }
+
+  /** Épisode vu : terminé (≥ 95 %) ou vu avant le suivi des épisodes. */
+  isWatched(episode: Channel): boolean {
+    const p = episode.id != null ? this.episodeProgress.get(episode.id) : undefined;
+    if (!p) return false;
+    if (p.position_sec == null) return p.last_watched != null;
+    return !!p.duration_sec && p.position_sec >= p.duration_sec * 0.95;
+  }
+
   /** Bouton « Episodes » du hero : descend à la liste et y place le focus. */
   openEpisodes(): void {
     document.getElementById("episodes")?.scrollIntoView({ behavior: "smooth", block: "start" });
@@ -211,7 +283,7 @@ export class MovieDetailsComponent implements OnInit, OnDestroy {
    * la playlist mpv (`find_all_episodes_after`). Second clic = Stop, comme sur
    * la fiche film (une seule instance mpv).
    */
-  async playEpisode(episode: Channel): Promise<void> {
+  async playEpisode(episode: Channel, startFromSec?: number): Promise<void> {
     if (this.playingEpisodeId != null) {
       if (this.playingEpisodeId == episode.id) {
         try {
@@ -224,13 +296,21 @@ export class MovieDetailsComponent implements OnInit, OnDestroy {
     }
     this.playingEpisodeId = episode.id;
     try {
-      await invoke("play", { channel: episode, record: false, recordPath: null, startFromSec: null });
-      invoke("add_last_watched", { id: episode.id }).catch((e) => console.error(e));
+      // `last_watched` et progression : posés par le backend pour chaque
+      // épisode atteint dans la playlist.
+      await invoke("play", {
+        channel: episode,
+        record: false,
+        recordPath: null,
+        startFromSec: startFromSec ?? null,
+      });
     } catch (e) {
       this.error.handleError(e);
     } finally {
       this.playingEpisodeId = undefined;
     }
+    await this.loadEpisodes(true);
+    await this.refreshWatchLater();
   }
 
   /**
@@ -369,7 +449,39 @@ export class MovieDetailsComponent implements OnInit, OnDestroy {
     } finally {
       this.playing = false;
     }
-    await this.loadProgress();
+    await Promise.all([this.loadProgress(), this.refreshWatchLater()]);
+  }
+
+  /**
+   * Après une lecture : le backend retire le titre de « Watch Later » dès qu'il
+   * entre dans Continue Watching (≥ 1 min). On relit l'état pour le bouton.
+   */
+  private async refreshWatchLater(): Promise<void> {
+    if (!this.channel?.id) return;
+    try {
+      const fresh = (await invoke("get_channel_by_id", { id: this.channel.id })) as Channel;
+      this.channel.watch_later = fresh.watch_later;
+    } catch (e) {
+      console.error(e);
+    }
+  }
+
+  async toggleWatchLater(): Promise<void> {
+    if (!this.channel?.id) return;
+    const wasListed = !!this.channel.watch_later;
+    try {
+      await invoke(wasListed ? "remove_from_watch_later" : "add_to_watch_later", {
+        channelId: this.channel.id,
+      });
+      this.channel.watch_later = !wasListed;
+      this.toastr.success(
+        wasListed
+          ? `Removed "${this.displayName}" from Watch Later`
+          : `Added "${this.displayName}" to Watch Later`,
+      );
+    } catch (e) {
+      this.error.handleError(e, `Failed to update Watch Later for "${this.displayName}"`);
+    }
   }
 
   /**
@@ -485,6 +597,13 @@ export class MovieDetailsComponent implements OnInit, OnDestroy {
   get progressPercent(): number | undefined {
     const ratio = this.progressRatio;
     return ratio == null ? undefined : Math.round(ratio * 1000) / 10;
+  }
+
+  /** « HH:MM:SS / HH:MM:SS » (position / durée) à côté de la barre. */
+  get progressTimeText(): string | undefined {
+    if (this.progressRatio == null) return undefined;
+    const { position_sec, duration_sec } = this.progress!;
+    return `${MovieDetailsComponent.formatTime(position_sec)} / ${MovieDetailsComponent.formatTime(duration_sec)}`;
   }
 
   /** Vrai si le bouton doit afficher « Resume » plutôt que « Play ». */

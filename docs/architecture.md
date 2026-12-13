@@ -54,7 +54,7 @@ Toutes déclarées dans `lib.rs` (`generate_handler!`). Groupes principaux :
 - **Actions sur canaux** : `favorite_channel`, `unfavorite_channel`, `hide_channel`, `hide_group`, `bulk_update`, `add_last_watched`, `remove_from_history`, `clear_history`, `backup_favs`, `restore_favs`.
 - **Lecture** : `play` (`channel, record, recordPath, startFromSec?`), `cancel_play`, `play_trailer`, `download`, `abort_download`.
 - **Filtres de l'accueil** : `get_categories` (`filters`) → `Category[]` ; `search` accepte `filters.language`.
-- **Fiche film / série** : `get_movie_metadata` (`channelId, refresh?, language?` ; accepte `MOVIE` et `SERIE`, champ `kind`), `get_series_episodes` (`channelId` → `SeriesSeason[]`, saisons et épisodes sans pagination), `get_watch_progress` (`channelId`), `get_movie_variants` (`channelId`).
+- **Fiche film / série** : `get_movie_metadata` (`channelId, refresh?, language?` ; accepte `MOVIE` et `SERIE`, champ `kind`), `get_series_episodes` (`channelId` → `SeriesEpisodes` : saisons et épisodes sans pagination, progression par épisode, épisode à reprendre), `get_watch_progress` (`channelId`), `get_movie_variants` (`channelId`).
 - **Suggestions** : `get_recommendations` (`sourceIds, limit, language?`).
 - **Personnalisé / partage** : `add_custom_channel`, `edit_custom_channel`, `delete_custom_channel`, `get_custom_channel_extra_data`, `add_custom_group`, `edit_custom_group`, `delete_custom_group`, `add_custom_source`, `share_custom_*`, `import`.
 - **EPG** : `get_epg`, `add_epg`, `remove_epg`, `get_epg_ids`, `on_start_check_epg`.
@@ -79,7 +79,8 @@ Fichier : `<data_dir>/db.sqlite` où `data_dir` = `ProjectDirs("dev","fredol","o
 | `epg` | — | notifications programmées |
 | `settings` | `key` | clé/valeur |
 | `movie_metadata` | `channel_id` | cache fiche film **et série** (migration n°9) ; `language` (migration n°14, langue TMDB de la fiche) ; `season_count`, `status` (migration n°15, séries) |
-| `watch_progress` | `channel_id` | position/durée de lecture d’un film (migration n°10) ; la migration n°11 nettoie les deux tables |
+| `watch_progress` | `channel_id` | position/durée de lecture d’un film **ou d'un épisode** (migration n°10) ; la migration n°11 nettoie les deux tables |
+| `episode_watch_archive` | `(source_id, url)` | historique des épisodes entre un refresh de source et leur réimportation (migration n°17, voir `series-details/README.md`) |
 
 **Points d'attention**
 

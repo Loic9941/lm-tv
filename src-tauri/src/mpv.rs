@@ -53,10 +53,21 @@ static IPC_COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64:
 static MPV_PATH: LazyLock<String> = LazyLock::new(|| get_bin(MPV_BIN_NAME));
 static YTDLP_PATH: LazyLock<String> = LazyLock::new(|| find_macos_bin(YTDLP_BIN_NAME));
 
-/// True si le canal est un vrai film (pas un stream, ni un épisode de série) :
-/// seul cas où l'IPC de progression est activé.
-fn is_true_movie(channel: &Channel) -> bool {
-    channel.media_type == media_type::MOVIE && channel.episode_num.is_none()
+/// Films et épisodes (stockés comme films) : seuls cas où l'IPC de
+/// progression est activé (jamais les livestreams).
+fn tracks_progress(channel: &Channel) -> bool {
+    channel.media_type == media_type::MOVIE
+}
+
+fn is_episode(channel: &Channel) -> bool {
+    channel.series_id.is_some()
+}
+
+fn now_timestamp() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or_default()
 }
 
 /// Chemin du socket IPC mpv, propre au canal (phase 4).
@@ -118,12 +129,19 @@ pub async fn play(
                 .ok()
         })
         .or(None);
-    // Phase 4 : socket IPC de progression pour les vrais films uniquement.
+    // Phase 4 : socket IPC de progression (films et épisodes).
     let channel_id_for_socket = channel.id;
-    let socket_path = if is_true_movie(&channel) {
+    let socket_path = if tracks_progress(&channel) {
         channel_id_for_socket.and_then(ipc_socket_path)
     } else {
         None
+    };
+    // Épisode : les suivants de la saison sont joués à la suite. Leurs ids
+    // permettent d'attribuer la progression à l'épisode réellement en cours.
+    let following = if channel.episode_num.is_some() {
+        sql::find_all_episodes_after(&channel)?
+    } else {
+        Vec::new()
     };
     let args = get_play_args(
         &channel,
@@ -132,6 +150,7 @@ pub async fn play(
         &source,
         socket_path.as_deref(),
         start_from_sec,
+        &following,
     )?;
     eprintln!("with args: {:?}", args);
 
@@ -143,6 +162,14 @@ pub async fn play(
 
     let token = CancellationToken::new();
     let channel_id = channel.id.context("no channel id")?;
+    let episode = is_episode(&channel);
+    if episode {
+        _ = sql::mark_episode_started(channel_id, now_timestamp())
+            .map_err(|e| log::log(format!("{:?}", e)));
+    }
+    let playlist: Vec<i64> = std::iter::once(channel_id)
+        .chain(following.iter().map(|(id, _)| *id))
+        .collect();
     if let Some(source_id) = source.as_ref().and_then(|s| s.id) {
         _ = crate::utils::insert_play_token(
             source_id,
@@ -161,7 +188,7 @@ pub async fn play(
     let progress_task = socket_path.clone().map(|socket_path| {
         let progress_token = progress_token.clone();
         tokio::spawn(async move {
-            poll_watch_progress(&socket_path, channel_id, progress_token).await;
+            poll_watch_progress(&socket_path, &playlist, episode, progress_token).await;
             remove_ipc_socket(&socket_path);
         })
     });
@@ -383,34 +410,65 @@ fn get_trailer_args(url: &str, title: &str) -> Result<Vec<String>> {
 /// Sonde le socket IPC de mpv toutes les `PROGRESS_POLL_INTERVAL` et upsert la
 /// position/duration dans la table `watch_progress`.
 ///
+/// `playlist` : ids des canaux dans l'ordre de la playlist mpv (le premier est
+/// celui lancé ; épisodes suivants ensuite). `playlist-pos` désigne le canal en
+/// cours. Pour un épisode, chaque nouvel épisode atteint est daté
+/// (`mark_episode_started`) : la série sait où en est l'utilisateur.
+///
 /// S'arrête quand le token est annulé (fin de lecture normale ou `cancel_play`).
 /// Chaque lecture est bornée par `IPC_TIMEOUT` : un socket bloqué ne fige jamais
 /// la tâche, et l'échec d'une sonde est ignoré (la playback n'est jamais bloquée).
-async fn poll_watch_progress(socket_path: &str, channel_id: i64, token: CancellationToken) {
+async fn poll_watch_progress(
+    socket_path: &str,
+    playlist: &[i64],
+    episode: bool,
+    token: CancellationToken,
+) {
+    let mut current = playlist.first().copied();
     loop {
         tokio::select! {
             _ = token.cancelled() => break,
             _ = tokio::time::sleep(PROGRESS_POLL_INTERVAL) => {},
         }
-        if let Err(e) = sample_watch_progress(socket_path, channel_id).await {
-            eprintln!("watch progress poll failed: {e:?}");
+        match sample_watch_progress(socket_path, playlist).await {
+            Ok(Some(channel_id)) => {
+                if episode && current != Some(channel_id) {
+                    _ = sql::mark_episode_started(channel_id, now_timestamp())
+                        .map_err(|e| log::log(format!("{:?}", e)));
+                }
+                current = Some(channel_id);
+            }
+            Ok(None) => {}
+            Err(e) => eprintln!("watch progress poll failed: {e:?}"),
         }
     }
 }
 
-/// Lecture unique de `time-pos`/`duration` via le socket IPC, puis upsert.
+/// Lecture unique de `playlist-pos`, `time-pos` et `duration` via le socket
+/// IPC, puis upsert pour le canal en cours. Renvoie ce canal.
 ///
 /// Tant que mpv ouvre le flux, il peut ne pas répondre (le timeout expire) ou
 /// répondre `property unavailable`. Ce n'est pas une erreur : on retente au
 /// tick suivant, sans rien écrire dans le log.
-async fn sample_watch_progress(socket_path: &str, channel_id: i64) -> Result<()> {
+async fn sample_watch_progress(socket_path: &str, playlist: &[i64]) -> Result<Option<i64>> {
     let mut stream = connect_ipc(socket_path).await?;
 
+    let channel_id = if playlist.len() > 1 {
+        let Some(position) = read_ipc_property(&mut stream, "playlist-pos", 3).await? else {
+            return Ok(None);
+        };
+        match playlist.get(position.max(0.0) as usize) {
+            Some(id) => *id,
+            None => return Ok(None),
+        }
+    } else {
+        *playlist.first().context("empty playlist")?
+    };
     let (Some(position), Some(duration)) = (
         read_ipc_property(&mut stream, "time-pos", 1).await?,
         read_ipc_property(&mut stream, "duration", 2).await?,
     ) else {
-        return Ok(());
+        return Ok(Some(channel_id));
     };
     // Fin de lecture atteinte : on fige la position à la fin pour que la page
     // de détail n'affiche pas un « Resume » trompeur.
@@ -419,12 +477,8 @@ async fn sample_watch_progress(socket_path: &str, channel_id: i64) -> Result<()>
     } else {
         (position, duration)
     };
-    let updated_at = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs() as i64)
-        .unwrap_or_default();
-    sql::upsert_watch_progress(channel_id, position, duration, updated_at)?;
-    Ok(())
+    sql::upsert_watch_progress(channel_id, position, duration, now_timestamp())?;
+    Ok(Some(channel_id))
 }
 
 /// Connexion au socket IPC de mpv (Unix : socket AF_UNIX).
@@ -502,22 +556,36 @@ fn get_play_args(
     source: &Option<Source>,
     socket_path: Option<&str>,
     start_from_sec: Option<f64>,
+    following_episodes: &[(i64, String)],
 ) -> Result<Vec<String>> {
     let mut args = Vec::new();
     let settings = get_settings()?;
     let headers = sql::get_channel_headers_by_id(channel.id.context("no channel id?")?)?;
-    args.push(channel.url.clone().context("no url")?);
+    let url = channel.url.clone().context("no url")?;
     if channel.episode_num.is_some() {
-        for url in sql::find_all_episodes_after(channel)? {
-            args.push(url);
+        // Reprise d'un épisode : seul le premier fichier démarre à la position
+        // (bloc `--{ … --}` local au fichier), les suivants depuis le début.
+        match start_from_sec {
+            Some(start) => args.extend([
+                "--{".to_string(),
+                format!("{ARG_START}{start}"),
+                url,
+                "--}".to_string(),
+            ]),
+            None => args.push(url),
+        }
+        for (_, url) in following_episodes {
+            args.push(url.clone());
         }
         args.push(ARG_NO_RESUME_PLAYBACK.to_string());
+    } else {
+        args.push(url);
     }
     if channel.media_type != media_type::LIVESTREAM {
         args.push(ARG_SAVE_POSITION_ON_QUIT.to_string());
         // Reprise forcée depuis une position précise (« depuis le début ») :
         // mpv ne doit pas écraser cette position avec la sienne.
-        if let Some(start) = start_from_sec {
+        if let (Some(start), None) = (start_from_sec, channel.episode_num) {
             args.push(format!("{ARG_START}{start}"));
         }
     }

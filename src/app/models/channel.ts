@@ -26,4 +26,8 @@ export class Channel {
   display_name?: string;
   /** Avancement 0..1 (rangée Continue Watching uniquement). */
   watch_ratio?: number;
+  /** Séries de Continue Watching : épisode à reprendre (« S1 · E3 »). */
+  progress_label?: string;
+  /** Dans la liste « Watch Later » (retiré automatiquement une fois commencé). */
+  watch_later?: boolean;
 }

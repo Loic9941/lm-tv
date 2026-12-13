@@ -1805,6 +1805,8 @@ mod tests {
             variant_label: None,
             display_name: None,
             watch_ratio: None,
+            progress_label: None,
+            watch_later: false,
         }
     }
 
@@ -1832,6 +1834,8 @@ mod tests {
             variant_label: None,
             display_name: None,
             watch_ratio: None,
+            progress_label: None,
+            watch_later: false,
         };
         assert!(xtream_info_to_metadata(&info, &channel, None, None, None).is_none());
         let info = serde_json::json!({"name": "Some Movie", "plot": "A plot."});

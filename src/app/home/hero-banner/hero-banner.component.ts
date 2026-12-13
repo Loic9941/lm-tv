@@ -130,7 +130,28 @@ export class HeroBannerComponent implements OnDestroy {
       this.error.handleError(e);
     }
     invoke("add_last_watched", { id: channel.id }).catch((e) => this.error.handleError(e));
+    // Commencé (≥ 1 min) : le backend l'a retiré de « Watch Later ».
+    invoke("get_channel_by_id", { id: channel.id })
+      .then((fresh) => (channel.watch_later = (fresh as Channel).watch_later))
+      .catch((e) => console.error(e));
     this.starting = false;
+  }
+
+  /** Ajoute / retire le film courant de « Watch Later » (rangée rechargée). */
+  async toggleWatchLater(event: Event) {
+    event.stopPropagation();
+    const channel = this.current?.channel;
+    if (!channel?.id) return;
+    const wasListed = !!channel.watch_later;
+    try {
+      await invoke(wasListed ? "remove_from_watch_later" : "add_to_watch_later", {
+        channelId: channel.id,
+      });
+      channel.watch_later = !wasListed;
+      this.memory.Refresh.next(false);
+    } catch (e) {
+      this.error.handleError(e, "Failed to update Watch Later");
+    }
   }
 
   onDotClick(event: Event, index: number) {
