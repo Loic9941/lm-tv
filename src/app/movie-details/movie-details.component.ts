@@ -7,9 +7,16 @@ import { WatchProgress } from "../models/watchProgress";
 import { ErrorService } from "../error.service";
 import { ToastrService } from "ngx-toastr";
 import { Subscription } from "rxjs";
+import { MediaType } from "../models/mediaType";
+import { MemoryService } from "../memory.service";
+import { NodeType } from "../models/nodeType";
 
 /**
- * Page de détail d'un film (route `/movie/:id`).
+ * Page de détail d'un film (route `/movie/:id`) ou d'une série (`/series/:id`).
+ *
+ * Mode série (`isSeries`, déduit du `media_type` du canal) : pas de lecture
+ * ni de progression ; le bouton principal « Episodes » ouvre l'arbre
+ * Saisons → Épisodes de l'accueil.
  *
  * Affiche les métadonnées résolues par la commande `get_movie_metadata`
  * (phase 1 backend : Xtream provider d'abord, TMDB en repli, cache SQLite)
@@ -35,6 +42,8 @@ export class MovieDetailsComponent implements OnInit, OnDestroy {
   channelError?: string;
   showPoster = true;
   showBackdrop = true;
+  /** Vrai pendant le chargement des épisodes (bouton « Episodes »). */
+  openingEpisodes = false;
   private subscriptions: Subscription[] = [];
 
   constructor(
@@ -42,6 +51,7 @@ export class MovieDetailsComponent implements OnInit, OnDestroy {
     private router: Router,
     private error: ErrorService,
     private toastr: ToastrService,
+    private memory: MemoryService,
   ) { }
 
   ngOnInit(): void {
@@ -82,7 +92,7 @@ export class MovieDetailsComponent implements OnInit, OnDestroy {
     }
     // Progression chargée à l'ouverture, puis à la fin de chaque lecture
     // (`startPlayback`). Pas de mise à jour pendant la lecture.
-    this.loadProgress();
+    if (!this.isSeries) this.loadProgress();
     this.loadVariants();
     await this.loadMetadata(false);
     this.loading = false;
@@ -142,6 +152,53 @@ export class MovieDetailsComponent implements OnInit, OnDestroy {
     } finally {
       this.loading = false;
     }
+  }
+
+  /** Vrai pour une série Xtream (fiche sans lecture directe). */
+  get isSeries(): boolean {
+    return this.channel?.media_type == MediaType.serie;
+  }
+
+  /**
+   * Ouvre les saisons de la série sur l'accueil : mêmes étapes que l'ancien clic
+   * sur la tuile (`get_episodes` une fois par session, puis `SetNode`). Le nœud
+   * est transmis via `memory.PendingNode` et ouvert après le retour à l'accueil.
+   */
+  async openEpisodes(): Promise<void> {
+    const channel = this.channel;
+    if (!channel?.id || this.openingEpisodes) return;
+    this.openingEpisodes = true;
+    try {
+      if (!this.memory.SeriesRefreshed.has(channel.id)) {
+        await invoke("get_episodes", { channel });
+        this.memory.SeriesRefreshed.set(channel.id, true);
+      }
+      this.memory.PendingNode = {
+        id: parseInt(channel.url!, 10),
+        name: this.displayName,
+        type: NodeType.Series,
+        sourceId: channel.source_id,
+      };
+      this.goBack();
+    } catch (e) {
+      this.error.handleError(e, "Failed to fetch series");
+    } finally {
+      this.openingEpisodes = false;
+    }
+  }
+
+  /** « 3 seasons » (saisons proposées par le fournisseur, sinon TMDB). */
+  get seasonText(): string | undefined {
+    const count = this.metadata?.season_count;
+    if (!count) return undefined;
+    return count == 1 ? "1 season" : `${count} seasons`;
+  }
+
+  /** Statut TMDB lisible (« Returning Series » → « Ongoing »). */
+  get statusText(): string | undefined {
+    const status = this.metadata?.status;
+    if (!status) return undefined;
+    return status == "Returning Series" ? "Ongoing" : status;
   }
 
   async refreshMetadata(): Promise<void> {

@@ -269,6 +269,13 @@ export class HomeComponent implements AfterViewInit, OnDestroy {
               this.prevSearchValue = this.restoreSearch;
               this.restoreSearch = undefined;
             }
+            // « Episodes » depuis une fiche série : ouvrir ses saisons. Le nœud
+            // mémorise la recherche restaurée, Échap y revient.
+            const pending = this.memory.PendingNode;
+            if (pending) {
+              this.memory.PendingNode = undefined;
+              this.memory.SetNode.next(pending);
+            }
           });
         }
       })
@@ -279,13 +286,13 @@ export class HomeComponent implements AfterViewInit, OnDestroy {
   }
 
   async refreshOnStart() {
-    this.toast.info("Refreshing all sources... (refresh on start enabled)");
     await this.memory.tryIPC(
       "Successfully refreshed all sources (refresh on start enabled)",
       "Failed to refresh all sources (refresh on start enabled)",
       async () => {
         await invoke("refresh_all");
       },
+      "Refreshing all sources... (refresh on start enabled)",
     );
   }
 

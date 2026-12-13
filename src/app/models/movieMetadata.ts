@@ -14,6 +14,8 @@ export class MovieMetadata {
   channel_id?: number;
   /** "xtream" | "tmdb" | "none" */
   source?: string;
+  /** "movie" | "series" */
+  kind?: string;
   title?: string;
   original_title?: string;
   year?: number;
@@ -29,4 +31,8 @@ export class MovieMetadata {
   backdrop_url?: string;
   trailer_key?: string;
   trailer_site?: string;
+  /** Séries : saisons proposées par le fournisseur (sinon TMDB). */
+  season_count?: number;
+  /** Séries : statut TMDB (« Ended », « Returning Series »…). */
+  status?: string;
 }

@@ -1,4 +1,4 @@
-<!-- Page de détail d'un film (movie details phase 2).
+<!-- Page de détail d'un film (movie details phase 2) ou d'une série (isSeries).
      Tokens consommés : --bg, --text, --text-muted, --accent, --focus-ring,
      --font-display / --font-body (src/styles.css, redesign phase 1). -->
 
@@ -53,7 +53,9 @@
             </svg>
             {{ ratingText }}<span class="meta-denominator">/10</span>
           </span>
-          <span class="meta-item" *ngIf="runtimeText">{{ runtimeText }}</span>
+          <span class="meta-item" *ngIf="seasonText">{{ seasonText }}</span>
+          <span class="meta-item" *ngIf="statusText">{{ statusText }}</span>
+          <span class="meta-item" *ngIf="runtimeText">{{ isSeries ? runtimeText + " / episode" : runtimeText }}</span>
         </div>
 
         <div class="genre-chips" *ngIf="metadata?.genres?.length">
@@ -72,9 +74,19 @@
           </button>
         </div>
 
-        <!-- Actions : Lecture (primaire), Favori, Rafraîchir -->
+        <!-- Actions : Lecture (primaire), Favori, Rafraîchir.
+             Série : « Episodes » remplace Play/Resume/Restart. -->
         <div class="movie-actions">
-          <button id="playButton" #playButton class="btn btn-primary btn-lg play-button" (click)="play()" autofocus>
+          <button id="episodesButton" class="btn btn-primary btn-lg play-button" *ngIf="isSeries"
+            (click)="openEpisodes()" [disabled]="openingEpisodes" autofocus>
+            <svg fill="currentColor" viewBox="0 0 24 24" class="action-icon" [class.spinning]="openingEpisodes">
+              <title>episodes</title>
+              <path d="M3,5H21V7H3V5M3,11H21V13H3V11M3,17H21V19H3V17Z" />
+            </svg>
+            <span>Episodes</span>
+          </button>
+          <button id="playButton" #playButton class="btn btn-primary btn-lg play-button" *ngIf="!isSeries"
+            (click)="play()" autofocus>
             <svg *ngIf="playing" fill="currentColor" viewBox="0 0 24 24" class="action-icon">
               <title>stop</title>
               <path d="M18,18H6V6H18V18Z" />
@@ -85,8 +97,8 @@
             </svg>
             <span>{{ playing ? "Stop" : canResume ? "Resume" : "Play" }}</span>
           </button>
-          <span class="resume-hint" *ngIf="canResume && !playing">{{ resumeHint }}</span>
-          <button id="restartButton" class="btn btn-outline-secondary action-button" *ngIf="canResume && !playing"
+          <span class="resume-hint" *ngIf="!isSeries && canResume && !playing">{{ resumeHint }}</span>
+          <button id="restartButton" class="btn btn-outline-secondary action-button" *ngIf="!isSeries && canResume && !playing"
             (click)="playFromStart()" ngbTooltip="Play from the beginning">
             <svg fill="currentColor" viewBox="0 0 24 24" class="action-icon">
               <title>restart</title>
@@ -129,7 +141,7 @@
 
         <!-- Barre de progression (phase 4) : masquée si film terminé/inconnu.
              mpv reprend lui-même via --save-position-on-quit (pas de seek). -->
-        <div class="watch-progress" *ngIf="progressPercent != null">
+        <div class="watch-progress" *ngIf="!isSeries && progressPercent != null">
           <div class="progress-track">
             <div class="progress-fill" [style.width.%]="progressPercent"></div>
           </div>
@@ -151,14 +163,14 @@
         <path
           d="M13,9H11V7H13M13,17H11V11H13M12,2A10,10 0 0,0 2,12A10,10 0 0,0 12,22A10,10 0 0,0 22,12A10,10 0 0,0 12,2Z" />
       </svg>
-      <span>No metadata found for this movie</span>
+      <span>No metadata found for this {{ isSeries ? "series" : "movie" }}</span>
     </div>
 
     <section class="details-section" *ngIf="metadata?.overview">
       <h2 class="section-title">Synopsis</h2>
       <p class="overview-text">{{ metadata?.overview }}</p>
       <div class="director" *ngIf="metadata?.director">
-        <span class="director-label">Director</span>
+        <span class="director-label">{{ isSeries ? "Created by" : "Director" }}</span>
         <span class="director-name">{{ metadata?.director }}</span>
       </div>
     </section>
@@ -188,7 +200,7 @@
     <path
       d="M13,13H11V7H13M13,17H11V15H13M12,2A10,10 0 0,0 2,12A10,10 0 0,0 12,22A10,10 0 0,0 22,12A10,10 0 0,0 12,2Z" />
   </svg>
-  <h1 class="error-title">Movie unavailable</h1>
+  <h1 class="error-title">Title unavailable</h1>
   <p class="error-text">{{ channelError }}</p>
   <button class="btn btn-primary" (click)="goBack()">Back to home</button>
 </div>

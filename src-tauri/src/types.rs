@@ -140,6 +140,10 @@ pub struct StoredMovieMetadata {
     pub fetched_at: Option<i64>,
     /// Langue TMDB de la fiche (« fr »…) ; `None` pour une fiche Xtream brute.
     pub language: Option<String>,
+    /// Séries : nombre de saisons (celles du fournisseur, sinon TMDB).
+    pub season_count: Option<i64>,
+    /// Séries : statut TMDB (« Ended », « Returning Series »…).
+    pub status: Option<String>,
 }
 
 /// Progression de lecture d'un film (watch progress phase 4).
@@ -168,6 +172,8 @@ pub struct CastMember {
 pub struct MovieMetadata {
     pub channel_id: i64,
     pub source: String,
+    /// « movie » | « series ».
+    pub kind: String,
     pub title: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub original_title: Option<String>,
@@ -191,6 +197,10 @@ pub struct MovieMetadata {
     pub trailer_key: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub trailer_site: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub season_count: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub status: Option<String>,
 }
 
 #[derive(Clone, PartialEq, Debug, Deserialize, Serialize)]

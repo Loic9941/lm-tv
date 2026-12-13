@@ -118,17 +118,23 @@ export class ChannelTileComponent implements OnDestroy, AfterViewInit {
     this.starting = false;
   }
 
-  /** Ouvre la page de détail d'un film (`/movie/:id`).
+  /** Ouvre la page de détail d'un film (`/movie/:id`) ou d'une série (`/series/:id`).
    *  Le contexte de recherche est sauvegardé pour pouvoir y revenir. */
   openDetails() {
     // Sauvegarder une copie des filtres courants pour le retour
     if (this.memory.currentFilters) {
       this.memory.MovieContext = { ...this.memory.currentFilters };
     }
-    this.router.navigate(["/movie", this.channel!.id]);
+    const route = this.channel!.media_type == MediaType.serie ? "/series" : "/movie";
+    this.router.navigate([route, this.channel!.id]);
   }
 
   async click(record = false) {
+    // Série : fiche (synopsis…) d'abord ; son bouton « Episodes » ouvre les saisons.
+    if (this.channel?.media_type == MediaType.serie && !record) {
+      this.openDetails();
+      return;
+    }
     if (
       this.channel?.media_type == MediaType.serie ||
       this.channel?.media_type == MediaType.group ||

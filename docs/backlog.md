@@ -66,6 +66,9 @@ fenêtre mpv. (La fiche film gère désormais Play/Stop, voir « Corrigé ».)
   indispensable : à documenter, ou faire une copie défensive côté Home.
 - **D7 — P3** · Les commentaires de code citent des numéros de phase (« phase 4 ») : les garder
   synchronisés avec [`movie-details/README.md`](movie-details/README.md).
+- **D10 — P3** · Les séries passent par `get_movie_metadata`, `movie_metadata`,
+  `StoredMovieMetadata`/`MovieMetadata` et `MovieDetailsComponent` : noms trompeurs.
+  Renommer (`get_metadata`, `TitleDetailsComponent`…) quand la phase 3 des séries sera faite.
 - **D8 — P3** · `stalker.rs` est vide. Il y a aussi 3 warnings `unused import` dans les tests
   (`m3u.rs`).
 

@@ -343,6 +343,13 @@ fn apply_migrations() -> Result<()> {
               ALTER TABLE movie_metadata ADD COLUMN language varchar(10);
             "#,
         ),
+        // Fiches de séries (même table, indexée par le canal de la série).
+        M::up(
+            r#"
+              ALTER TABLE movie_metadata ADD COLUMN season_count INTEGER;
+              ALTER TABLE movie_metadata ADD COLUMN status varchar(50);
+            "#,
+        ),
     ]);
     migrations.to_latest(&mut sql)?;
     Ok(())
@@ -2412,9 +2419,9 @@ pub fn upsert_movie_metadata(metadata: &StoredMovieMetadata) -> Result<()> {
         INSERT INTO movie_metadata (
             channel_id, source, tmdb_id, title, original_title, year, overview, rating,
             genres, runtime, cast_json, director, poster_url, backdrop_url,
-            trailer_key, trailer_site, fetched_at, language
+            trailer_key, trailer_site, fetched_at, language, season_count, status
         )
-        VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18)
+        VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20)
         ON CONFLICT(channel_id) DO UPDATE SET
             source = ?2,
             tmdb_id = ?3,
@@ -2432,7 +2439,9 @@ pub fn upsert_movie_metadata(metadata: &StoredMovieMetadata) -> Result<()> {
             trailer_key = ?15,
             trailer_site = ?16,
             fetched_at = ?17,
-            language = ?18
+            language = ?18,
+            season_count = ?19,
+            status = ?20
         "#,
         params![
             metadata.channel_id,
@@ -2453,6 +2462,8 @@ pub fn upsert_movie_metadata(metadata: &StoredMovieMetadata) -> Result<()> {
             metadata.trailer_site,
             metadata.fetched_at,
             metadata.language,
+            metadata.season_count,
+            metadata.status,
         ],
     )?;
     Ok(())
@@ -2480,6 +2491,8 @@ fn row_to_stored_movie_metadata(
         trailer_site: row.get("trailer_site")?,
         fetched_at: row.get("fetched_at")?,
         language: row.get("language")?,
+        season_count: row.get("season_count")?,
+        status: row.get("status")?,
     })
 }
 
@@ -2555,8 +2568,9 @@ fn delete_movie_data_by_source(tx: &Transaction, source_id: i64) -> Result<()> {
     Ok(())
 }
 
-/// Copie les lignes de la source dans `temp.preserve_<table>`, avec le nom et le
-/// `stream_id` du canal, qui permettent de retrouver le film après réimportation.
+/// Copie les lignes de la source dans `temp.preserve_<table>`, avec le nom, le
+/// `stream_id`, l'`url` et le type du canal, qui permettent de retrouver le film
+/// (ou la série) après réimportation.
 /// Ces tables temporaires vivent dans la transaction (rollback = disparition).
 fn stash_movie_data(tx: &Transaction, source_id: i64) -> Result<()> {
     for table in MOVIE_DATA_TABLES {
@@ -2565,7 +2579,8 @@ fn stash_movie_data(tx: &Transaction, source_id: i64) -> Result<()> {
             &format!(
                 r#"
                 CREATE TEMP TABLE preserve_{table} AS
-                SELECT c.name AS preserve_name, c.stream_id AS preserve_stream_id, d.*
+                SELECT c.name AS preserve_name, c.stream_id AS preserve_stream_id,
+                       c.url AS preserve_url, c.media_type AS preserve_media_type, d.*
                 FROM {table} d
                 JOIN channels c ON c.id = d.channel_id
                 WHERE c.source_id = ?
@@ -2578,14 +2593,16 @@ fn stash_movie_data(tx: &Transaction, source_id: i64) -> Result<()> {
 }
 
 /// Rattache les données copiées par `wipe` aux nouveaux canaux de la source.
-/// Les films sont retrouvés par `stream_id` (Xtream) ou, à défaut, par nom (M3U).
+/// Les films sont retrouvés par `stream_id` (Xtream) ou, à défaut, par nom (M3U) ;
+/// les séries Xtream par `url`, qui porte leur `series_id` (stable).
 /// À appeler après la réimportation, dans la même transaction.
 pub fn restore_movie_data(tx: &Transaction, source_id: i64) -> Result<()> {
     let columns = [
         (
             "movie_metadata",
             "source, tmdb_id, title, original_title, year, overview, rating, genres, runtime, \
-             cast_json, director, poster_url, backdrop_url, trailer_key, trailer_site, fetched_at, language",
+             cast_json, director, poster_url, backdrop_url, trailer_key, trailer_site, fetched_at, language, \
+             season_count, status",
         ),
         ("watch_progress", "position_sec, duration_sec, updated_at"),
     ];
@@ -2611,14 +2628,17 @@ pub fn restore_movie_data(tx: &Transaction, source_id: i64) -> Result<()> {
                 FROM temp.preserve_{table} p
                 JOIN channels c
                   ON c.source_id = ?
-                 AND c.media_type = {movie}
+                 AND c.media_type = p.preserve_media_type
                  AND c.episode_num IS NULL
                  AND (
-                      (p.preserve_stream_id IS NOT NULL AND c.stream_id = p.preserve_stream_id)
-                   OR (p.preserve_stream_id IS NULL AND c.name = p.preserve_name)
+                      (c.media_type = {movie} AND (
+                           (p.preserve_stream_id IS NOT NULL AND c.stream_id = p.preserve_stream_id)
+                        OR (p.preserve_stream_id IS NULL AND c.name = p.preserve_name)))
+                   OR (c.media_type = {serie} AND c.url = p.preserve_url)
                  )
                 "#,
-                movie = media_type::MOVIE
+                movie = media_type::MOVIE,
+                serie = media_type::SERIE
             ),
             params![source_id],
         )?;
@@ -2638,20 +2658,29 @@ mod tests_movie_data {
         conn.execute_batch(
             r#"
             CREATE TABLE channels (id INTEGER PRIMARY KEY, name TEXT, source_id INTEGER,
-              media_type INTEGER, stream_id INTEGER, episode_num INTEGER);
+              media_type INTEGER, stream_id INTEGER, episode_num INTEGER, url TEXT);
             CREATE TABLE groups (id INTEGER PRIMARY KEY, source_id INTEGER);
             CREATE TABLE seasons (id INTEGER PRIMARY KEY, source_id INTEGER);
             CREATE TABLE movie_metadata (channel_id INTEGER PRIMARY KEY, source TEXT,
               tmdb_id INTEGER, title TEXT, original_title TEXT, year INTEGER, overview TEXT,
               rating REAL, genres TEXT, runtime INTEGER, cast_json TEXT, director TEXT,
               poster_url TEXT, backdrop_url TEXT, trailer_key TEXT, trailer_site TEXT,
-              fetched_at INTEGER, language TEXT);
+              fetched_at INTEGER, language TEXT, season_count INTEGER, status TEXT);
             CREATE TABLE watch_progress (channel_id INTEGER PRIMARY KEY, position_sec REAL,
               duration_sec REAL, updated_at INTEGER);
             "#,
         )
         .unwrap();
         conn
+    }
+
+    fn insert_series(tx: &Transaction, name: &str, series_id: &str) -> i64 {
+        tx.execute(
+            "INSERT INTO channels (name, source_id, media_type, url) VALUES (?, 1, ?, ?)",
+            params![name, media_type::SERIE, series_id],
+        )
+        .unwrap();
+        tx.last_insert_rowid()
     }
 
     fn insert_movie(tx: &Transaction, name: &str, stream_id: Option<i64>) -> i64 {
@@ -2698,6 +2727,30 @@ mod tests_movie_data {
             .query_row("SELECT channel_id FROM watch_progress", [], |r| r.get(0))
             .unwrap();
         assert_eq!(progress_owner, new_b);
+    }
+
+    #[test]
+    fn refresh_reattaches_series_metadata_by_series_id() {
+        let mut conn = setup();
+        let tx = conn.transaction().unwrap();
+        let movie = insert_movie(&tx, "Show", None);
+        let show = insert_series(&tx, "EN| Show", "42");
+        tx.execute("INSERT INTO movie_metadata (channel_id, source, title, season_count) VALUES (?, 'xtream', 'S', 3)", params![show]).unwrap();
+
+        // Refresh : la série est renommée et réimportée avant un film homonyme.
+        wipe(&tx, 1).unwrap();
+        let new_show = insert_series(&tx, "EN| Show (2019)", "42");
+        let new_movie = insert_movie(&tx, "EN| Show", None);
+        restore_movie_data(&tx, 1).unwrap();
+        tx.commit().unwrap();
+
+        assert_eq!(new_show, movie);
+        assert_eq!(title_of(&conn, new_show).as_deref(), Some("S"));
+        assert_eq!(title_of(&conn, new_movie), None);
+        let seasons: i64 = conn
+            .query_row("SELECT season_count FROM movie_metadata WHERE channel_id = ?", params![new_show], |r| r.get(0))
+            .unwrap();
+        assert_eq!(seasons, 3);
     }
 
     #[test]

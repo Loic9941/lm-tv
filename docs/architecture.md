@@ -54,7 +54,7 @@ Toutes déclarées dans `lib.rs` (`generate_handler!`). Groupes principaux :
 - **Actions sur canaux** : `favorite_channel`, `unfavorite_channel`, `hide_channel`, `hide_group`, `bulk_update`, `add_last_watched`, `remove_from_history`, `clear_history`, `backup_favs`, `restore_favs`.
 - **Lecture** : `play` (`channel, record, recordPath, startFromSec?`), `cancel_play`, `play_trailer`, `download`, `abort_download`.
 - **Filtres de l'accueil** : `get_categories` (`filters`) → `Category[]` ; `search` accepte `filters.language`.
-- **Fiche film** : `get_movie_metadata` (`channelId, refresh?, language?`), `get_watch_progress` (`channelId`), `get_movie_variants` (`channelId`).
+- **Fiche film / série** : `get_movie_metadata` (`channelId, refresh?, language?` ; accepte `MOVIE` et `SERIE`, champ `kind`), `get_watch_progress` (`channelId`), `get_movie_variants` (`channelId`).
 - **Suggestions** : `get_recommendations` (`sourceIds, limit, language?`).
 - **Personnalisé / partage** : `add_custom_channel`, `edit_custom_channel`, `delete_custom_channel`, `get_custom_channel_extra_data`, `add_custom_group`, `edit_custom_group`, `delete_custom_group`, `add_custom_source`, `share_custom_*`, `import`.
 - **EPG** : `get_epg`, `add_epg`, `remove_epg`, `get_epg_ids`, `on_start_check_epg`.
@@ -78,7 +78,7 @@ Fichier : `<data_dir>/db.sqlite` où `data_dir` = `ProjectDirs("dev","fredol","o
 | `channel_http_headers` | `id` | referrer / user-agent / origin par canal |
 | `epg` | — | notifications programmées |
 | `settings` | `key` | clé/valeur |
-| `movie_metadata` | `channel_id` | cache fiche film (migration n°9) ; `language` (migration n°14, langue TMDB de la fiche) |
+| `movie_metadata` | `channel_id` | cache fiche film **et série** (migration n°9) ; `language` (migration n°14, langue TMDB de la fiche) ; `season_count`, `status` (migration n°15, séries) |
 | `watch_progress` | `channel_id` | position/durée de lecture d’un film (migration n°10) ; la migration n°11 nettoie les deux tables |
 
 **Points d'attention**
@@ -90,7 +90,8 @@ Fichier : `<data_dir>/db.sqlite` où `data_dir` = `ProjectDirs("dev","fredol","o
 - **Rafraîchir une source supprime puis réinsère tous ses canaux** (`sql::wipe` puis
   ré-import). Les ids changent ; seuls `favorite`, `last_watched`, `hidden` sont restaurés
   **par nom** (`get_preserve` / `restore_preserve`). `movie_metadata` et `watch_progress`
-  sont rattachés par `stream_id` ou par nom (`wipe` → `restore_movie_data`). Toute nouvelle
+  sont rattachés par `stream_id` ou par nom, et les séries par `url` (= `series_id`)
+  (`wipe` → `restore_movie_data`). Toute nouvelle
   table liée à un canal par `channel_id` doit suivre ce mécanisme et être supprimée dans
   `delete_source` / `delete_custom_channel` (voir `MOVIE_DATA_TABLES`).
 
@@ -182,12 +183,13 @@ Frontend :
 | `/setup` | `setup/` | Ajout de source |
 | `/settings` | `settings/` | Réglages + tuiles par source |
 | `/movie/:id` | `movie-details/` | Fiche film |
+| `/series/:id` | `movie-details/` (mode série, `isSeries`) | Fiche série : synopsis, saisons, créateurs ; « Episodes » ouvre l'arbre Saisons → Épisodes de l'accueil (`memory.PendingNode`) |
 
 - `channel-tile/` : deux formats, choisis par le conteneur (`[poster]`) pour garder une grille
   homogène. **Affiche 2:3** (grille ou rangée ne contenant que des films/séries,
   `isPosterType`) avec titre et année sous l'image. **Paysage 16:9** sinon, avec le titre en
   surimpression. Les tailles suivent la fenêtre (`clamp(…vw…)`) : `gridColumns()` lit les
-  colonnes réellement rendues (`grid-template-columns`), sans constante à synchroniser. Clic : film → `/movie/:id` ; série/groupe/saison → navigation
+  colonnes réellement rendues (`grid-template-columns`), sans constante à synchroniser. Clic : film → `/movie/:id` ; série → `/series/:id` ; groupe/saison → navigation
   dans l'arbre ; live/épisode → `play` direct. Film en plusieurs versions : pastille
   « FR 5 ▾ » en haut à gauche. Le menu (`get_movie_variants`) change la version que
   représente la carte. Le choix n'est pas mémorisé. Clic droit : menu contextuel (record, favoris,

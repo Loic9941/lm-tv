@@ -1,6 +1,22 @@
 # Fiche série (`/series/:id`) — plan
 
-> Rédigé le 2026-12-07. Statut : **plan, non commencé**.
+> Rédigé le 2026-12-07. Statut : **phases 1 et 2 faites** (2026-12-13), phase 3 à faire.
+
+## État (2026-12-13)
+
+- **Phase 1** : `metadata::get_movie_metadata` accepte `SERIE` (`TmdbKind`). Xtream
+  `get_series_info` (`fetch_xtream_series_info`, id TMDB lu dans `tmdb`/`tmdb_id`,
+  `episode_run_time` → `runtime`), puis TMDB `tv/{id}` (direct) ou `search/tv` (scoring
+  inchangé). `season_count` = saisons ayant des épisodes chez le fournisseur, sinon
+  `number_of_seasons` TMDB. Migration **n°15** (et non 14, déjà prise par `language`).
+  `restore_movie_data` rattache les séries par `url`.
+- **Phase 2** : route `/series/:id` → `MovieDetailsComponent`, mode déduit du `media_type`
+  (`isSeries`) plutôt que de `route.data`. Bouton « Episodes » : `get_episodes` puis
+  `memory.PendingNode`, ouvert par `HomeComponent` après son premier chargement (Échap
+  dans les saisons revient à la recherche d'avant, pas à la fiche). Les puces de version
+  restent (une série par langue) : « Episodes » ouvre la version choisie.
+- Écart : la logique de `click()` n'a pas été extraite dans un service ; la tuile ne
+  l'utilise plus que pour groupes et saisons.
 > S'appuie sur la fiche film : [`../movie-details/README.md`](../movie-details/README.md).
 
 ## 0. Constat

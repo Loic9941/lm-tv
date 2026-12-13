@@ -49,6 +49,9 @@ export class MemoryService {
   /** Contexte de recherche sauvegardé avant d'ouvrir la page de détail d'un film.
    *  Consommé (et vidé) par HomeComponent au retour pour restaurer la recherche. */
   public MovieContext?: Filters;
+  /** Nœud à ouvrir au retour sur l'accueil (bouton « Episodes » de la fiche
+   *  série). Consommé (et vidé) par HomeComponent après le premier chargement. */
+  public PendingNode?: SetNodeDTO;
   private downloadingChannels: Map<number, [number, Subject<boolean>]> = new Map();
   public LoadingNotification: boolean = false;
   public AppVersion?: string;
@@ -60,13 +63,23 @@ export class MemoryService {
     successMessage: string,
     errorMessage: string,
     action: () => Promise<T>,
+    pendingMessage?: string,
   ): Promise<boolean> {
     this.Loading = true;
     let error = false;
+    // Toast persistant affiché pendant toute la durée de l'action (ex: refresh d'une source).
+    const pendingToast = pendingMessage
+      ? this.toastr.info(pendingMessage, undefined, {
+          disableTimeOut: true,
+          tapToDismiss: false,
+        })
+      : undefined;
     try {
       await action();
+      if (pendingToast) this.toastr.remove(pendingToast.toastId);
       this.toastr.success(successMessage);
     } catch (e) {
+      if (pendingToast) this.toastr.remove(pendingToast.toastId);
       this.error.handleError(e, errorMessage);
       error = true;
     }

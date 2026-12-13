@@ -371,6 +371,46 @@ fn http_client() -> Result<Client> {
 // TMDB tier
 // ---------------------------------------------------------------------------
 
+/// Film ou série : choisit les routes TMDB (`movie/…` ou `tv/…`).
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum TmdbKind {
+    Movie,
+    Tv,
+}
+
+impl TmdbKind {
+    fn from_media_type(media_type: u8) -> Self {
+        if media_type == media_type::SERIE {
+            TmdbKind::Tv
+        } else {
+            TmdbKind::Movie
+        }
+    }
+
+    fn path(self) -> &'static str {
+        match self {
+            TmdbKind::Movie => "movie",
+            TmdbKind::Tv => "tv",
+        }
+    }
+
+    /// Paramètre d'année de `search/…`.
+    fn year_param(self) -> &'static str {
+        match self {
+            TmdbKind::Movie => "year",
+            TmdbKind::Tv => "first_air_date_year",
+        }
+    }
+
+    /// Valeur de `MovieMetadata.kind`.
+    fn label(self) -> &'static str {
+        match self {
+            TmdbKind::Movie => "movie",
+            TmdbKind::Tv => "series",
+        }
+    }
+}
+
 #[derive(Deserialize, Default)]
 struct TmdbSearchResponse {
     // TMDB renvoie des champs inattendus (erreurs paginées, etc.) : tout
@@ -391,8 +431,9 @@ struct TmdbSearchResult {
     original_title: Option<String>,
     #[serde(default)]
     original_name: Option<String>,
-    /// "YYYY-MM-DD" (films) — sert au départage des homonymes.
-    #[serde(default)]
+    /// "YYYY-MM-DD" (films ; `first_air_date` pour les séries) — sert au
+    /// départage des homonymes.
+    #[serde(default, alias = "first_air_date")]
     release_date: Option<String>,
     #[serde(default)]
     popularity: Option<f64>,
@@ -467,13 +508,15 @@ fn edit_similarity(a: &str, b: &str) -> f64 {
     1.0 - distance as f64 / a.len().max(b.len()) as f64
 }
 
+/// Détails `movie/{id}` ou `tv/{id}` : les champs propres aux séries sont
+/// lus via des alias (`name`, `first_air_date`…) ou des champs dédiés.
 #[derive(Deserialize, Default)]
 struct TmdbMovieDetails {
     #[serde(default)]
     id: Option<i64>,
-    #[serde(default)]
+    #[serde(default, alias = "name")]
     title: Option<String>,
-    #[serde(default)]
+    #[serde(default, alias = "original_name")]
     original_title: Option<String>,
     #[serde(default)]
     overview: Option<String>,
@@ -481,10 +524,20 @@ struct TmdbMovieDetails {
     runtime: Option<i64>,
     #[serde(default)]
     vote_average: Option<f64>,
-    #[serde(default)]
+    #[serde(default, alias = "first_air_date")]
     release_date: Option<String>,
     #[serde(default)]
     genres: Option<Vec<TmdbGenre>>,
+    /// Séries : durée(s) d'un épisode en minutes (souvent vide).
+    #[serde(default)]
+    episode_run_time: Option<Vec<i64>>,
+    /// Séries : créateurs, affichés à la place du réalisateur.
+    #[serde(default)]
+    created_by: Option<Vec<TmdbGenre>>,
+    #[serde(default)]
+    number_of_seasons: Option<i64>,
+    #[serde(default)]
+    status: Option<String>,
     #[serde(default)]
     poster_path: Option<String>,
     #[serde(default)]
@@ -648,22 +701,25 @@ fn pick_candidate(
     best.map(|c| c.id)
 }
 
-async fn tmdb_search_movie(
+async fn tmdb_search(
     client: &Client,
     api_key: &str,
+    kind: TmdbKind,
     query: &str,
     year: Option<u16>,
     poster: Option<&str>,
     language: &str,
 ) -> Result<Option<i64>> {
     let fetch = |year: Option<u16>, language: String| async move {
-        let mut url = reqwest::Url::parse(&format!("{TMDB_BASE_URL}/search/movie"))?;
+        let mut url =
+            reqwest::Url::parse(&format!("{TMDB_BASE_URL}/search/{}", kind.path()))?;
         url.query_pairs_mut()
             .append_pair("query", query)
             .append_pair("language", &language)
             .append_pair("api_key", api_key);
         if let Some(year) = year {
-            url.query_pairs_mut().append_pair("year", &year.to_string());
+            url.query_pairs_mut()
+                .append_pair(kind.year_param(), &year.to_string());
         }
         // `without_url` : l'URL contient la clé API, elle ne doit pas finir dans les logs.
         client
@@ -698,23 +754,27 @@ async fn tmdb_search_movie(
     Ok(None)
 }
 
-async fn tmdb_movie_details(
+async fn tmdb_details(
     client: &Client,
     api_key: &str,
+    kind: TmdbKind,
     id: i64,
     language: &str,
 ) -> Result<Option<TmdbMovieDetails>> {
-    let mut url = reqwest::Url::parse(&format!("{TMDB_BASE_URL}/movie/{id}"))?;
+    let mut url = reqwest::Url::parse(&format!("{TMDB_BASE_URL}/{}/{id}", kind.path()))?;
     url.query_pairs_mut()
         .append_pair("language", language)
         .append_pair("append_to_response", "credits,videos")
         .append_pair("api_key", api_key);
+    // `without_url` : l'URL contient la clé API, elle ne doit pas finir dans les logs.
     let details = client
         .get(url)
         .send()
-        .await?
+        .await
+        .map_err(|e| e.without_url())?
         .json::<TmdbMovieDetails>()
-        .await?;
+        .await
+        .map_err(|e| e.without_url())?;
     Ok(Some(details))
 }
 
@@ -757,7 +817,21 @@ fn tmdb_extract(details: TmdbMovieDetails) -> StoredMovieMetadata {
                 .find(|entry| entry.job.as_deref() == Some("Director"))
                 .and_then(|entry| entry.name.clone())
         })
-        .flatten();
+        .flatten()
+        // Séries : pas de réalisateur unique, on affiche les créateurs.
+        .or_else(|| {
+            details
+                .created_by
+                .as_ref()
+                .map(|people| {
+                    people
+                        .iter()
+                        .filter_map(|p| p.name.clone())
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                })
+                .filter(|s| !s.is_empty())
+        });
     let videos = details.videos.and_then(|v| v.results).unwrap_or_default();
     let trailer = videos
         .iter()
@@ -789,7 +863,12 @@ fn tmdb_extract(details: TmdbMovieDetails) -> StoredMovieMetadata {
         overview: details.overview.filter(|s| !s.trim().is_empty()),
         rating: details.vote_average,
         genres,
-        runtime: details.runtime,
+        runtime: details.runtime.filter(|r| *r > 0).or_else(|| {
+            details
+                .episode_run_time
+                .as_ref()
+                .and_then(|times| times.first().copied())
+        }),
         cast_json: serde_json::to_string(&cast).ok(),
         director,
         poster_url: details
@@ -802,6 +881,8 @@ fn tmdb_extract(details: TmdbMovieDetails) -> StoredMovieMetadata {
         trailer_site: trailer.and_then(|t| t.site.clone()),
         fetched_at: Some(chrono::Utc::now().timestamp()),
         language: None, // filled by caller
+        season_count: details.number_of_seasons.filter(|n| *n > 0),
+        status: details.status.filter(|s| !s.trim().is_empty()),
     }
 }
 
@@ -968,7 +1049,10 @@ fn xtream_info_to_metadata(
     Some(StoredMovieMetadata {
         channel_id: channel.id?,
         source: "xtream".to_string(),
-        tmdb_id: json_i64(&info.get("tmdb_id").cloned()),
+        // Séries : l'id TMDB est souvent sous la clé `tmdb`.
+        tmdb_id: json_i64(&info.get("tmdb_id").cloned())
+            .or_else(|| json_i64(&info.get("tmdb").cloned()))
+            .filter(|id| *id > 0),
         title,
         original_title: json_string(&info.get("original_name").cloned()),
         year: parse_xstream_year(&release_date),
@@ -979,7 +1063,10 @@ fn xtream_info_to_metadata(
         } else {
             Some(genres.join(", "))
         },
-        runtime: parse_xstream_duration(&info.get("duration").cloned()),
+        // Séries : `episode_run_time` (durée d'un épisode) au lieu de `duration`.
+        runtime: parse_xstream_duration(&info.get("duration").cloned())
+            .or_else(|| parse_xstream_duration(&info.get("episode_run_time").cloned()))
+            .filter(|r| *r > 0),
         cast_json: serde_json::to_string(&cast).ok(),
         director: json_string(&info.get("director").cloned()),
         poster_url: movie_image
@@ -990,6 +1077,8 @@ fn xtream_info_to_metadata(
         trailer_key,
         fetched_at: Some(chrono::Utc::now().timestamp()),
         language: None,
+        season_count: None,
+        status: None,
     })
 }
 
@@ -1048,6 +1137,71 @@ async fn fetch_xtream_vod_info(
     ))
 }
 
+#[derive(Deserialize, Default)]
+struct XtreamSeriesInfo {
+    #[serde(default)]
+    info: Option<Value>,
+    #[serde(default)]
+    seasons: Option<Value>,
+    #[serde(default)]
+    episodes: Option<Value>,
+}
+
+/// Nombre de saisons proposées par le fournisseur : les clés de `episodes`
+/// (saisons qui ont vraiment des épisodes), sinon la liste `seasons`.
+fn xtream_season_count(series: &XtreamSeriesInfo) -> Option<i64> {
+    let from_episodes = match series.episodes.as_ref() {
+        Some(Value::Object(map)) => map.len(),
+        Some(Value::Array(items)) => items.len(),
+        _ => 0,
+    };
+    let count = if from_episodes > 0 {
+        from_episodes
+    } else {
+        series.seasons.as_ref().and_then(|s| s.as_array()).map_or(0, |a| a.len())
+    };
+    Some(count as i64).filter(|n| *n > 0)
+}
+
+/// Fiche d'une série Xtream (`get_series_info`). Appel séparé de
+/// `xtream::get_episodes`, qui ne refait pas la requête si les épisodes sont
+/// déjà en base.
+async fn fetch_xtream_series_info(
+    source: &Source,
+    channel: &Channel,
+) -> Result<Option<StoredMovieMetadata>> {
+    let series_id = channel.url.as_deref().context("no series id")?;
+    let mut url = build_xtream_url(&mut source.clone())?;
+    url.query_pairs_mut()
+        .append_pair("action", "get_series_info")
+        .append_pair("series_id", series_id);
+    let user_agent = crate::utils::get_user_agent_from_source(source)?;
+    let client = Client::builder()
+        .user_agent(user_agent)
+        .timeout(Duration::from_secs(HTTP_TIMEOUT_SECONDS))
+        .build()?;
+    let series = client
+        .get(url)
+        .send()
+        .await?
+        .json::<XtreamSeriesInfo>()
+        .await
+        .context("bad series info payload")?;
+    Ok(xtream_series_to_metadata(&series, channel))
+}
+
+fn xtream_series_to_metadata(
+    series: &XtreamSeriesInfo,
+    channel: &Channel,
+) -> Option<StoredMovieMetadata> {
+    let Some(info @ Value::Object(_)) = series.info.as_ref() else {
+        return None;
+    };
+    let mut stored = xtream_info_to_metadata(info, channel, None, None, None)?;
+    stored.season_count = xtream_season_count(series);
+    Some(stored)
+}
+
 /// Vrai si la réponse contient un objet `info` non vide.
 fn has_info_object(info: &XtreamVodInfo) -> bool {
     matches!(&info.info, Some(Value::Object(map)) if !map.is_empty())
@@ -1058,6 +1212,7 @@ fn has_info_object(info: &XtreamVodInfo) -> bool {
 // ---------------------------------------------------------------------------
 
 fn stored_to_movie_metadata(stored: &StoredMovieMetadata, channel: &Channel) -> MovieMetadata {
+    let kind = TmdbKind::from_media_type(channel.media_type);
     let cast: Vec<CastMember> = stored
         .cast_json
         .as_deref()
@@ -1066,8 +1221,14 @@ fn stored_to_movie_metadata(stored: &StoredMovieMetadata, channel: &Channel) -> 
     MovieMetadata {
         channel_id: stored.channel_id,
         source: stored.source.clone(),
+        kind: kind.label().to_string(),
+        // Le nom Xtream (et le nom du canal en repli) porte les tags du
+        // fournisseur (« FR - Dune 4K (2021) ») : nettoyé à la lecture, ce qui
+        // couvre aussi les fiches déjà en cache. Les titres TMDB restent tels quels.
         title: if stored.title.trim().is_empty() {
-            channel.name.clone()
+            clean_movie_name(&channel.name).title
+        } else if stored.source == "xtream" {
+            clean_movie_name(&stored.title).title
         } else {
             stored.title.clone()
         },
@@ -1095,6 +1256,8 @@ fn stored_to_movie_metadata(stored: &StoredMovieMetadata, channel: &Channel) -> 
         backdrop_url: stored.backdrop_url.clone(),
         trailer_key: stored.trailer_key.clone(),
         trailer_site: stored.trailer_site.clone(),
+        season_count: stored.season_count,
+        status: stored.status.clone(),
     }
 }
 
@@ -1121,7 +1284,7 @@ fn merge_xtream_into_tmdb(
     tmdb.channel_id = xtream.channel_id;
     tmdb.language = Some(language.to_string());
     if tmdb.title.trim().is_empty() {
-        tmdb.title = xtream.title;
+        tmdb.title = clean_movie_name(&xtream.title).title;
     }
     tmdb.overview = tmdb.overview.or(xtream.overview);
     tmdb.poster_url = tmdb.poster_url.or(xtream.poster_url);
@@ -1132,6 +1295,8 @@ fn merge_xtream_into_tmdb(
     }
     tmdb.runtime = tmdb.runtime.or(xtream.runtime);
     tmdb.year = tmdb.year.or(xtream.year);
+    // Séries : les saisons réellement proposées par le fournisseur priment.
+    tmdb.season_count = xtream.season_count.or(tmdb.season_count);
     tmdb
 }
 
@@ -1141,9 +1306,10 @@ pub async fn get_movie_metadata(
     language: Option<String>,
 ) -> Result<MovieMetadata> {
     let channel = sql::get_channel_by_id(channel_id)?;
-    if channel.media_type != media_type::MOVIE {
-        anyhow::bail!("Channel {channel_id} is not a movie");
+    if channel.media_type != media_type::MOVIE && channel.media_type != media_type::SERIE {
+        anyhow::bail!("Channel {channel_id} is not a movie or a series");
     }
+    let kind = TmdbKind::from_media_type(channel.media_type);
     let channel_id = channel.id.context("no channel id")?;
     let settings = settings::get_settings().ok();
     let tmdb_language = resolve_tmdb_language(
@@ -1176,13 +1342,17 @@ pub async fn get_movie_metadata(
     if let Some(source_id) = channel.source_id {
         if let Ok(source) = sql::get_source_from_id(source_id) {
             if source.source_type == source_type::XTREAM {
-                match fetch_xtream_vod_info(&source, &channel).await {
+                let fetched = match kind {
+                    TmdbKind::Movie => fetch_xtream_vod_info(&source, &channel).await,
+                    TmdbKind::Tv => fetch_xtream_series_info(&source, &channel).await,
+                };
+                match fetched {
                     Ok(Some(mut stored)) => {
                         // Le panel donne souvent l'id TMDB : la fiche est alors
                         // reprise de TMDB dans la langue choisie (correspondance
                         // exacte, sans recherche). Sinon, fiche du fournisseur.
                         if let (Some(api_key), Some(id)) = (api_key.as_deref(), stored.tmdb_id) {
-                            match tmdb_movie_details(&client, api_key, id, &tmdb_language).await {
+                            match tmdb_details(&client, api_key, kind, id, &tmdb_language).await {
                                 Ok(Some(details)) => {
                                     stored = merge_xtream_into_tmdb(
                                         tmdb_extract(details),
@@ -1201,7 +1371,7 @@ pub async fn get_movie_metadata(
                     }
                     Ok(None) => {}
                     Err(e) => {
-                        log::log(format!("Xtream VOD info failed for channel {channel_id}: {e:?}"));
+                        log::log(format!("Xtream info failed for channel {channel_id}: {e:?}"));
                     }
                 }
             }
@@ -1216,9 +1386,10 @@ pub async fn get_movie_metadata(
     );
     if let Some(api_key) = api_key {
         let poster = tmdb_poster_path(channel.image.as_deref());
-        match tmdb_search_movie(
+        match tmdb_search(
             &client,
             &api_key,
+            kind,
             &cleaned.title,
             cleaned.year,
             poster.as_deref(),
@@ -1226,7 +1397,7 @@ pub async fn get_movie_metadata(
         )
         .await
         {
-            Ok(Some(id)) => match tmdb_movie_details(&client, &api_key, id, &tmdb_language).await {
+            Ok(Some(id)) => match tmdb_details(&client, &api_key, kind, id, &tmdb_language).await {
                 Ok(Some(details)) => {
                     let mut stored = tmdb_extract(details);
                     stored.channel_id = channel_id;
@@ -1257,6 +1428,7 @@ pub async fn get_movie_metadata(
     Ok(MovieMetadata {
         channel_id,
         source: "none".to_string(),
+        kind: kind.label().to_string(),
         title: cleaned.title,
         original_title: None,
         year: cleaned.year.map(|y| y as i64),
@@ -1270,6 +1442,8 @@ pub async fn get_movie_metadata(
         backdrop_url: None,
         trailer_key: None,
         trailer_site: None,
+        season_count: None,
+        status: None,
     })
 }
 
@@ -1662,6 +1836,94 @@ mod tests {
         assert!(xtream_info_to_metadata(&info, &channel, None, None, None).is_none());
         let info = serde_json::json!({"name": "Some Movie", "plot": "A plot."});
         assert!(xtream_info_to_metadata(&info, &channel, None, None, None).is_some());
+    }
+
+    #[test]
+    fn parses_xtream_series_info() {
+        let channel = Channel {
+            media_type: media_type::SERIE,
+            url: Some("42".to_string()),
+            ..test_channel()
+        };
+        let series: XtreamSeriesInfo = serde_json::from_str(
+            r#"{
+                "seasons": [{"season_number": 1}, {"season_number": 2}, {"season_number": 3}],
+                "info": {
+                    "name": "EN| Dark (2017)",
+                    "cover": "https://img.example/dark.jpg",
+                    "plot": "A missing child sets four families on a frantic hunt.",
+                    "cast": "Louis Hofmann, Oliver Masucci",
+                    "genre": "Drama / Mystery",
+                    "releaseDate": "2017-12-01",
+                    "rating_5based": 4.2,
+                    "backdrop_path": ["https://img.example/dark-bg.jpg"],
+                    "youtube_trailer": "rrwycJ08PSA",
+                    "episode_run_time": "55",
+                    "tmdb": "70523"
+                },
+                "episodes": {"1": [], "2": []}
+            }"#,
+        )
+        .unwrap();
+        let stored = xtream_series_to_metadata(&series, &channel).unwrap();
+        assert_eq!(stored.tmdb_id, Some(70523));
+        assert_eq!(stored.runtime, Some(55));
+        assert_eq!(stored.year, Some(2017));
+        assert_eq!(stored.poster_url.as_deref(), Some("https://img.example/dark.jpg"));
+        assert_eq!(stored.backdrop_url.as_deref(), Some("https://img.example/dark-bg.jpg"));
+        // Saisons qui ont des épisodes, pas la liste `seasons` (souvent plus longue).
+        assert_eq!(stored.season_count, Some(2));
+        let metadata = stored_to_movie_metadata(&stored, &channel);
+        assert_eq!(metadata.kind, "series");
+        assert_eq!(metadata.title, "Dark");
+
+        // Pas de fiche : `info: []`.
+        let empty: XtreamSeriesInfo =
+            serde_json::from_str(r#"{"seasons": [], "info": [], "episodes": []}"#).unwrap();
+        assert!(xtream_series_to_metadata(&empty, &channel).is_none());
+    }
+
+    #[test]
+    fn reads_tmdb_tv_fields() {
+        let result: TmdbSearchResult = serde_json::from_str(
+            r#"{"id": 1396, "name": "Breaking Bad", "original_name": "Breaking Bad", "first_air_date": "2008-01-20"}"#,
+        )
+        .unwrap();
+        assert_eq!(result.release_date.as_deref(), Some("2008-01-20"));
+        assert_eq!(pick_candidate("Breaking Bad", Some(2008), None, vec![result], "test"), Some(1396));
+
+        let details: TmdbMovieDetails = serde_json::from_str(
+            r#"{
+                "id": 1396, "name": "Breaking Bad", "original_name": "Breaking Bad",
+                "first_air_date": "2008-01-20", "episode_run_time": [45, 47],
+                "created_by": [{"name": "Vince Gilligan"}], "number_of_seasons": 5,
+                "status": "Ended", "overview": "A chemistry teacher..."
+            }"#,
+        )
+        .unwrap();
+        let stored = tmdb_extract(details);
+        assert_eq!(stored.title, "Breaking Bad");
+        assert_eq!(stored.year, Some(2008));
+        assert_eq!(stored.runtime, Some(45));
+        assert_eq!(stored.director.as_deref(), Some("Vince Gilligan"));
+        assert_eq!(stored.season_count, Some(5));
+        assert_eq!(stored.status.as_deref(), Some("Ended"));
+    }
+
+    #[test]
+    fn xtream_title_is_cleaned_on_read_but_tmdb_title_is_not() {
+        let channel = test_channel();
+        let info = serde_json::json!({"name": "FR - Dune 4K (2021)", "plot": "A plot."});
+        let mut stored = xtream_info_to_metadata(&info, &channel, None, None, None).unwrap();
+        assert_eq!(stored_to_movie_metadata(&stored, &channel).title, "Dune");
+
+        stored.source = "tmdb".to_string();
+        stored.title = "IT - Chapter Two".to_string();
+        assert_eq!(stored_to_movie_metadata(&stored, &channel).title, "IT - Chapter Two");
+
+        let raw_channel = Channel { name: "EN: Heat (1995)".to_string(), ..test_channel() };
+        stored.title = String::new();
+        assert_eq!(stored_to_movie_metadata(&stored, &raw_channel).title, "Heat");
     }
 }
 

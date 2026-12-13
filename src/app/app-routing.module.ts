@@ -10,6 +10,8 @@ const routes: Routes = [
   {path: "setup", component: SetupComponent},
   {path: "settings", component: SettingsComponent},
   {path: "movie/:id", component: MovieDetailsComponent},
+  // Fiche série : même composant, en mode série (détecté via le media_type).
+  {path: "series/:id", component: MovieDetailsComponent},
 ];
 
 @NgModule({
